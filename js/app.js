@@ -1,0 +1,440 @@
+// Bildschirme und Bedienung
+import { replay, undo, checkout, average, label, isX01, value, botThrow, BOTS } from './engine.js';
+import * as store from './store.js';
+import { boardHTML, drawMarks, attachBoard, heatHTML } from './board.js';
+import { enter, pop, slide, shake, countTo, burst, speak, setVoice, wakeVoice } from './fx.js';
+
+const $ = (q, r = document) => r.querySelector(q);
+const $$ = (q, r = document) => [...r.querySelectorAll(q)];
+const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const S = store.load();
+const save = () => store.save(S);
+const screen = $('#screen'), modal = $('#modal'), tabs = $('#tabs');
+const MODES = { 501: '501', 301: '301', clock: 'Rund um die Uhr', double: 'Doppel-Training' };
+const VIEWS = { pad: 'Punktebrett', board: 'Dartscheibe', cam: 'Kamera' };
+const MAX = 5;
+
+const ICONS = {
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r=".9" fill="currentColor"/>',
+  repeat: '<path d="M4 11a7 7 0 0 1 7-6h7M15 2l3 3-3 3M20 13a7 7 0 0 1-7 6H6M9 22l-3-3 3-3"/>',
+  chart: '<path d="M5 20v-7M12 20V4M19 20v-11"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.4 2"/>',
+  tune: '<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>', down: '<path d="M6 9.5l6 6 6-6"/>', right: '<path d="M9.5 6l6 6-6 6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+};
+const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+const num = (n, d = 1) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = (a, b) => (b ? Math.round(a / b * 100) : 0) + ' %';
+const joinNames = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' und ' + a.at(-1);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// ---------- Rahmen ----------
+let tab = 'home', now = 'home';
+const TABS = [['home', 'Spielen', 'target'], ['train', 'Training', 'repeat'], ['stats', 'Statistik', 'chart'], ['best', 'Historie', 'clock']];
+tabs.innerHTML = '<span class="mark"></span>' + TABS.map(([k, t, i]) => `<button data-do="tab" data-v="${k}">${ic(i)}${t}</button>`).join('');
+
+function form() {
+  const phone = innerWidth / innerHeight > 1.7;
+  document.body.dataset.form = phone ? 'phone' : 'tablet';
+}
+addEventListener('resize', form); form();
+
+function show(name, html, { scene = 'blur', withTabs = false, dir = 0 } = {}) {
+  now = name;
+  stopPlay();
+  document.body.dataset.scene = scene;
+  document.body.dataset.tabs = withTabs ? '1' : '0';
+  if (name !== 'play') delete document.body.dataset.view;
+  screen.innerHTML = html;
+  screen.scrollTop = 0;
+  if (withTabs) {
+    const i = TABS.findIndex(t => t[0] === tab);
+    $('.mark', tabs).style.transform = `translateX(${i * 100}%)`;
+    $$('button', tabs).forEach((b, k) => k === i ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  }
+  enter(screen, dir);
+}
+function openTab(name) {
+  const dir = Math.sign(TABS.findIndex(t => t[0] === name) - TABS.findIndex(t => t[0] === tab));
+  tab = name;
+  ({ home, train, stats, best }[name])(dir);
+}
+function openModal(html) {
+  modal.innerHTML = html;
+  modal.classList.add('on');
+  enter(modal);
+}
+function closeModal() { modal.classList.remove('on'); modal.innerHTML = ''; }
+
+// ---------- Einstellungen eines Spiels ----------
+const people = c => c.players.filter(p => !p.bot);
+const hasBot = c => c.players.some(p => p.bot);
+const defaultConfig = name => ({ mode: '501', legs: 3, doubleOut: true, players: [{ name }, { name: 'Computer', bot: 'mittel' }] });
+const versus = c => {
+  const n = c.players.map(p => p.name);
+  return n.length === 1 ? n[0] : n.length === 2 ? `${n[0]} gegen ${n[1]}` : joinNames(n);
+};
+const details = c => [hasBot(c) && BOTS[c.players.find(p => p.bot).bot].name, isX01(c.mode) && plural(c.legs, 'Leg', 'Legs')].filter(Boolean).join(', ');
+
+// ---------- Startseite ----------
+function welcome() {
+  show('welcome', `<div class="card glass" data-in><h1>Wie heißt du?</h1>
+    <form data-form-do="welcome"><input class="field" style="margin-top:1rem" name="n" maxlength="12" autocomplete="off" autocapitalize="words" placeholder="Dein Name" aria-label="Dein Name" aria-describedby="e"><p class="err" id="e" aria-live="polite"></p>
+    <button class="play solid" style="margin-top:.2rem">Los geht’s</button></form></div>`, { scene: 'home' });
+}
+function home(dir = 0) {
+  if (!S.names.length) return welcome();
+  if (!S.config || !S.config.players.length) S.config = defaultConfig(S.names[0]);
+  const c = S.current ? S.current.config : S.config, long = !isX01(c.mode);
+  show('home', `<div class="card glass" data-in><div class="row" style="align-items:flex-start"><div class="grow big${long ? ' long' : ''}">${MODES[c.mode]}</div>
+    <button class="round fill" data-do="setup" aria-label="Neues Spiel einstellen">${ic('tune')}</button></div>
+    <div class="vs">${esc(versus(c))}</div><div class="soft" style="margin-top:.2rem;min-height:1.2rem">${S.current ? 'Angefangenes Spiel' : esc(details(c))}</div>
+    <button class="play solid" data-do="${S.current ? 'resume' : 'start'}">${S.current ? 'Weiterspielen' : 'Spielen'}</button></div>`, { scene: 'home', withTabs: true, dir });
+}
+
+// ---------- Neues Spiel ----------
+let draft = null;
+function setup() {
+  draft = structuredClone(S.config || defaultConfig(S.names[0]));
+  if (!isX01(draft.mode)) draft.mode = '501';
+  show('setup', `<div class="page"><div class="top" data-in><button class="round glass" data-do="tab" data-v="home" aria-label="Schließen">${ic('x')}</button><h1>Neues Spiel</h1><button class="pill solid" data-do="setup-start">Start</button></div>
+    <div class="two"><div class="list glass" data-in id="opts"></div><div class="views glass" data-in id="views"></div></div></div>`);
+  drawSetup();
+}
+function drawSetup() {
+  const c = draft;
+  $('#opts').innerHTML = `
+    <div><span>Spiel</span><span class="seg">${['501', '301'].map(m => `<button data-do="mode" data-v="${m}" aria-pressed="${c.mode === m}">${m}</button>`).join('')}</span></div>
+    <button class="li" data-do="players"><span>Spieler</span><span class="row soft" style="min-width:0"><span class="cut">${esc(c.players.map(p => p.name).join(', ')) || 'Auswählen'}</span>${ic('right')}</span></button>
+    <div><span>Legs zum Sieg</span><span class="step"><button data-do="legs" data-v="-1" aria-label="Weniger Legs">−</button><b>${c.legs}</b><button data-do="legs" data-v="1" aria-label="Mehr Legs">+</button></span></div>
+    <button class="li" role="switch" aria-checked="${c.doubleOut}" data-do="dout"><span>Mit Double beenden</span><span class="sw"></span></button>
+    <div><span>Ansage</span><span class="seg lang">${[['', 'Aus'], ['de', 'Deutsch'], ['en', 'Englisch']].map(([k, t]) => `<button data-do="voice" data-v="${k}" aria-pressed="${S.voice === k}">${t}</button>`).join('')}</span></div>`;
+  drawViews();
+}
+function drawViews() {
+  const phone = document.body.dataset.form === 'phone';
+  const pic = {
+    pad: `<span class="keysmini">${'<i></i>'.repeat(16)}</span>`,
+    board: '<span class="disc" style="width:5.6rem;height:5.6rem"></span>',
+    cam: '<span class="disc" style="width:3.8rem;height:3.8rem"></span><svg viewBox="0 0 80 80" style="position:absolute;width:5.6rem;height:5.6rem" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M2 16V8a6 6 0 0 1 6-6h8M64 2h8a6 6 0 0 1 6 6v8M78 64v8a6 6 0 0 1-6 6h-8M16 78H8a6 6 0 0 1-6-6v-8"/></svg>',
+  };
+  $('#views').innerHTML = (phone ? ['cam', 'board', 'pad'] : ['board', 'pad']).map(v => `<button data-do="view" data-v="${v}" aria-pressed="${S.view === v}" ${v === 'cam' ? 'disabled' : ''}><span class="pic" style="display:grid">${pic[v]}</span>${VIEWS[v]}<small>${v === 'cam' ? 'kommt später' : ''}</small></button>`).join('');
+}
+
+// ---------- Spieler waehlen ----------
+let pick = null; // { list, bot, done, edit, ask }
+function openPlayers(list, bot, done) { pick = { list: structuredClone(list), bot, done, edit: false, ask: null }; drawPlayers(true); }
+function drawPlayers(first, error = '') {
+  const p = pick, b = p.list.find(x => x.bot);
+  const chip = n => {
+    const i = p.list.findIndex(x => !x.bot && x.name === n);
+    if (p.edit) return `<button class="chip${p.ask === n ? ' del' : ''}" data-do="p-del" data-v="${esc(n)}"><span class="cut">${p.ask === n ? `${esc(n)} und Statistik löschen?` : esc(n)}</span>${ic('x')}</button>`;
+    return `<button class="chip" data-do="p-toggle" data-v="${esc(n)}" aria-pressed="${i >= 0}">${i >= 0 ? `<i>${i + 1}</i>` : ''}<span class="cut">${esc(n)}</span></button>`;
+  };
+  const html = `<div class="box glass" data-in role="dialog" aria-label="Spieler wählen"><div class="top"><h1>Wer spielt?</h1><div class="row"><button class="pill fill" data-do="p-edit">${p.edit ? 'Zurück' : 'Bearbeiten'}</button>${p.edit ? '' : '<button class="pill solid" data-do="p-done">Fertig</button>'}</div></div>
+    ${p.edit ? '' : `<form class="row" style="margin-top:.9rem" data-form-do="p-add"><input class="field grow" name="n" maxlength="12" autocomplete="off" autocapitalize="words" placeholder="Neuer Spieler" aria-label="Neuer Spieler" aria-describedby="pe"><button class="round fill" aria-label="Hinzufügen">${ic('plus')}</button></form>`}
+    <p class="err" id="pe" aria-live="polite" style="margin-bottom:-.6rem">${esc(error)}</p>
+    <div class="chips">${S.names.map(chip).join('')}${p.bot && !p.edit ? `<button class="chip" data-do="p-bot" aria-pressed="${!!b}">${b ? `<i>${p.list.indexOf(b) + 1}</i>` : ''}Computer</button>` : ''}</div>
+    ${b && !p.edit ? `<div class="seg">${Object.entries(BOTS).map(([k, v]) => `<button data-do="p-level" data-v="${k}" aria-pressed="${b.bot === k}">${v.name}</button>`).join('')}</div>` : ''}</div>`;
+  if (first) openModal(html); else modal.innerHTML = html;
+}
+function checkName(raw) {
+  const n = raw.trim().replace(/\s+/g, ' ');
+  if (!n) return [null, 'Bitte gib einen Namen ein.'];
+  if (n.toLowerCase() === 'computer' || n.startsWith('__')) return [null, 'Dieser Name geht leider nicht.'];
+  if (S.names.some(x => x.toLowerCase() === n.toLowerCase())) return [null, `${n} gibt es schon.`];
+  return [n, ''];
+}
+
+// ---------- Spiel ----------
+let mult = 1, hold = null, timers = [], shown = null, wake = null;
+const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
+function stopPlay() { timers.forEach(clearTimeout); timers = []; hold = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
+
+function startGame(config) {
+  commit(); // ein fertiges, noch nicht gespeichertes Spiel zaehlt trotzdem
+  S.current = { config, throws: [] };
+  save(); play();
+}
+function play() {
+  if (!S.current) return openTab('home');
+  setVoice(S.voice); wakeVoice();
+  if (S.view === 'cam') S.view = 'pad';
+  document.body.dataset.view = S.view;
+  show('play', `<div class="playg"><div class="panel glass" data-in></div>
+    <div class="ctl" data-in><button class="round fill" data-do="leave" aria-label="Zur Startseite">${ic('x')}</button><button class="pill fill" data-do="views">Ansicht ${ic('down')}</button></div>
+    <div class="side" data-in><div class="me"><div class="nm"><span class="cut" id="nm"></span><small id="sm"></small></div><div class="pts" id="pts"></div><div class="tip" id="tip"></div></div><div class="oth" id="oth"></div></div>
+    <div class="slots" id="slots" data-in></div>
+    <div class="bwrap" data-in>${boardHTML()}</div>
+    <div class="keys" data-in>${[...Array(20).keys()].map(i => `<button data-do="key" data-v="${i + 1}">${i + 1}</button>`).join('')}<button class="bull" data-do="key" data-v="25">Bull</button></div>
+    <div class="seg segb" data-in>${['Single', 'Double', 'Triple'].map((t, i) => `<button data-do="mult" data-v="${i + 1}" aria-pressed="${i === 0}">${t}</button>`).join('')}</div>
+    <div class="acts" data-in><button data-do="miss">Daneben</button><button data-do="undo">Zurück</button></div>
+    <div class="loupe" aria-hidden="true"><div class="lens"></div><span></span></div></div>`);
+  document.body.dataset.view = S.view;
+  mult = 1;
+  attachBoard($('.dboard'), $('.loupe'), canThrow, d => addThrow(d));
+  navigator.wakeLock?.request('screen').then(w => { now === 'play' ? wake = w : w.release(); }).catch(() => {});
+  const g = state();
+  if (g.over) return result();
+  drawPlay(g);
+  nextTurn(g);
+}
+const state = () => replay(S.current.config, S.current.throws);
+const isBot = (g, i) => !!S.current.config.players[i].bot;
+function canThrow() {
+  if (now !== 'play' || !S.current) return false;
+  const g = state();
+  return !g.over && !isBot(g, g.cur);
+}
+
+function addThrow(d) {
+  S.current.throws.push(d);
+  save();
+  timers.forEach(clearTimeout); timers = [];
+  const g = state();
+  const ended = g.visit.length === 0;
+  hold = ended ? g.lastVisit : null;
+  drawPlay(g);
+  pop($$('.slot')[(ended ? g.lastVisit.darts.length : g.visit.length) - 1]);
+  if (!ended) { if (isBot(g, g.cur)) nextTurn(g); return; }
+
+  const v = g.lastVisit, x01 = isX01(g.mode);
+  speak(x01 ? v.points : v.hits); // immer nur die Zahl: Punkte der Aufnahme, im Training die Treffer
+  let wait = 1050;
+  if (g.over) {
+    const names = joinNames(g.winners.map(i => g.players[i].name));
+    burst(g.players.length === 1 ? 'Geschafft' : g.winners.length > 1 ? 'Unentschieden' : `${names} gewinnt`, 1900); wait = 1900;
+    later(result, wait);
+    return;
+  }
+  if (g.legWon !== null) { burst(`Leg für ${g.players[g.legWon].name}`, 1600); wait = 1600; }
+  else if (x01 && v.bust) shake($('.me'));
+  else if (x01 && v.points === 180) { burst('180', 1700); wait = 1700; }
+  later(() => { hold = null; const n = state(); drawPlay(n); nextTurn(n); }, wait);
+}
+
+// Ist der Computer dran, wirft er. Sonst wartet die App auf eine Eingabe.
+function nextTurn(g) {
+  if (g.over) return;
+  if (!isBot(g, g.cur)) return;
+  later(() => {
+    const n = state(), p = n.players[n.cur];
+    addThrow(botThrow(p.bot, p.score, 3 - n.visit.length, S.current.config.doubleOut !== false));
+  }, 850);
+}
+
+function humanThrow(d) {
+  if (!canThrow()) return;
+  hold = null;
+  addThrow(d);
+}
+
+function drawPlay(g) {
+  const c = S.current.config, x01 = isX01(g.mode);
+  const i = hold ? hold.player : g.cur, p = g.players[i];
+  const finished = hold && (g.legWon === i || (g.over && x01));
+  const darts = hold ? hold.darts : g.visit;
+  $('.playg').classList.toggle('locked', isBot(g, i) || g.over);
+  $('#nm').textContent = p.name;
+  $('#sm').textContent = x01 && c.legs > 1 ? plural(p.legs, 'Leg', 'Legs') : g.mode === 'double' ? `Runde ${Math.min(20, p.rounds + (hold ? 0 : 1))} von 20` : '';
+  const pts = $('#pts');
+  if (shown !== i && shown !== null) { delete pts.dataset.v; slide($('.me')); }
+  shown = i;
+  if (x01) countTo(pts, finished ? 0 : p.score);
+  else { const t = Math.min(20, p.target - (hold && g.mode === 'double' ? 1 : 0)), text = g.mode === 'double' ? 'D' + t : String(t); if (pts.textContent !== text) { pts.textContent = text; pop(pts); } }
+  const tip = $('#tip');
+  tip.classList.toggle('bad', !!(hold && hold.bust));
+  if (hold && x01) tip.textContent = finished ? 'Leg gewonnen' : hold.bust ? 'Überworfen' : plural(hold.points, 'Punkt', 'Punkte');
+  else if (x01) { const way = checkout(p.score, 3 - g.visit.length, c.doubleOut !== false); tip.textContent = way ? way.map(label).join(', ') : ''; }
+  else tip.textContent = g.mode === 'double' ? plural(p.hit, 'Treffer', 'Treffer') : plural(p.darts, 'Pfeil', 'Pfeile');
+  const rest = g.players.map((q, k) => ({ q, k })).filter(o => o.k !== i);
+  const o = $('#oth');
+  o.className = 'oth' + (rest.length === 1 ? ' one' : rest.length > 2 ? ' many' : '');
+  o.innerHTML = rest.map(({ q }) => `<div><span class="cut">${esc(q.name)}${x01 && c.legs > 1 && q.legs ? ` <small>${plural(q.legs, 'Leg', 'Legs')}</small>` : ''}</span><b>${x01 ? q.score : g.mode === 'double' ? q.hit : Math.min(20, q.target)}</b></div>`).join('');
+  $('#slots').innerHTML = [0, 1, 2].map(k => darts[k] ? `<div class="slot full">${label(darts[k])}</div>` : `<div class="slot${!hold && k === darts.length ? ' now' : ''}">Pfeil ${k + 1}</div>`).join('');
+  drawMarks($('.dboard'), darts);
+  setMult(mult);
+  if (!hold && darts.length === 0) $('#live').textContent = `${p.name} ist dran`;
+}
+function setMult(m) {
+  mult = m;
+  $$('.segb button').forEach((b, k) => b.setAttribute('aria-pressed', k + 1 === m));
+  $('.keys .bull')?.classList.toggle('off', m === 3);
+}
+
+// ---------- Ergebnis ----------
+const mark = (list, high = true) => {
+  const v = list.filter(x => x !== null), max = Math.max(...v), min = Math.min(...v);
+  return x => x === null || max === min ? '' : x === (high ? max : min) ? 'p' : x === (high ? min : max) ? 'm' : '';
+};
+function table(head, rows, cols) {
+  // cols: [{ get, high, text }]
+  const marks = cols.map(c => mark(rows.map(c.get), c.high));
+  return `<table><thead><tr><th></th>${head.map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr><td class="cut">${r.link}</td>${cols.map((c, k) => { const v = c.get(r); return `<td class="${marks[k](v)}">${v === null ? '–' : c.text(v, r)}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
+}
+const share = k => p => p.darts ? Math.round(p[k] / p.darts * 100) : null;
+const percent = v => v + ' %';
+function result() {
+  const g = state(), x01 = isX01(g.mode), solo = g.players.length === 1;
+  const names = joinNames(g.winners.map(i => g.players[i].name));
+  const rows = g.players.map((p, i) => ({ ...p, link: x01 ? `<button class="cut" data-do="g-heat" data-v="${i}">${esc(p.name)}</button>` : esc(p.name) }));
+  let html;
+  if (x01) html = table(['Schnitt', 'Bester Wurf', 'Triple', 'Double', 'Daneben'], rows, [
+    { get: p => p.darts ? Math.round(average(p) * 10) / 10 : null, high: true, text: v => num(v) },
+    { get: p => p.darts ? p.best : null, high: true, text: v => v },
+    { get: share('tri'), high: true, text: percent }, { get: share('dbl'), high: true, text: percent }, { get: share('miss'), high: false, text: percent }]);
+  else if (g.mode === 'clock') html = table(['Feld erreicht', 'Pfeile', 'Trefferquote'], rows, [
+    { get: p => Math.min(20, p.target), high: true, text: v => v }, { get: p => p.darts, high: false, text: v => v }, { get: share('hit'), high: true, text: percent }]);
+  else html = table(['Treffer', 'Pfeile', 'Trefferquote'], rows, [
+    { get: p => p.hit, high: true, text: v => v }, { get: p => p.darts, high: false, text: v => v }, { get: share('hit'), high: true, text: percent }]);
+  show('result', `<div class="page"><div class="top" data-in><h1 class="cut">${solo ? 'Geschafft' : g.winners.length > 1 ? 'Unentschieden' : esc(names) + ' gewinnt'}</h1><div class="row"><button class="pill glass" data-do="res-undo">Zurück</button><button class="pill glass" data-do="res-done">Fertig</button><button class="pill solid" data-do="res-again">Nochmal</button></div></div>
+    <div class="tablebox glass" data-in>${html}</div></div>`);
+}
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function commit() {
+  if (!S.current) return null;
+  const { config } = S.current, g = state();
+  if (g.over) store.record(S, config, g, today());
+  S.current = null;
+  save();
+  return config;
+}
+
+// ---------- Training ----------
+function train(dir = 0) {
+  const who = trainPlayers();
+  const card = (m, text) => { const b = who.length === 1 && S.best[who[0].name]?.[m]; return `<div class="tcard glass" data-in><h1>${MODES[m]}</h1><p>${text}</p>${b ? `<div style="font-weight:500">Bestes Spiel: ${bestText(m, b.value)}</div>` : ''}<button class="pill solid" data-do="t-start" data-v="${m}">Start</button></div>`; };
+  show('train', `<div class="page"><div class="top" data-in><h1>Training</h1><button class="pill glass" data-do="t-players" style="max-width:60%"><span class="cut" style="display:block">${esc(joinNames(who.map(p => p.name)))}</span></button></div>
+    <div class="two">${card('clock', 'Triff die Felder 1 bis 20 der Reihe nach. Single, Double und Triple zählen gleich.')}${card('double', 'Drei Pfeile auf jedes Double von 1 bis 20. Jeder Treffer zählt.')}</div></div>`, { withTabs: true, dir });
+}
+function trainPlayers() {
+  const p = S.config ? people(S.config) : [];
+  return p.length ? p : [{ name: S.names[0] }];
+}
+const bestText = (m, v) => m === 'double' ? plural(v, 'Treffer', 'Treffer') : plural(v, 'Pfeil', 'Pfeile');
+
+// ---------- Statistik ----------
+let who = null;
+const emptyPage = (title, text) => `<div class="page"><div class="top" data-in><h1>${title}</h1></div><div class="empty glass" data-in><h1>Noch keine Spiele</h1><p>${text}</p><button class="pill solid" data-do="tab" data-v="home">Zum Spiel</button></div></div>`;
+function statBody(p, head) {
+  return `<div class="stat"><div class="left"><div class="top" data-in>${head}</div><div data-in><div class="nums"><div><div class="soft">Durchschnitt, 3 Pfeile</div><div class="a">${num(average(p))}</div></div><div style="text-align:right"><div class="soft">Bester Wurf</div><div class="b">${p.best}</div></div></div>
+    <div class="quota glass">${[['Triple', p.tri], ['Double', p.dbl], ['Daneben', p.miss]].map(([t, v]) => `<div><span>${t}</span><b>${pct(v, p.darts)}</b><span>${plural(v, 'Pfeil', 'Pfeile')}</span></div>`).join('')}</div></div></div><div data-in>${heatHTML(p.hits)}</div></div>`;
+}
+function stats(dir = 0) {
+  const names = S.names.filter(n => S.stats[n]);
+  if (!names.length) return show('stats', emptyPage('Statistik', 'Nach deinem ersten Spiel mit 501 oder 301 siehst du hier deine Werte.'), { withTabs: true, dir });
+  if (!names.includes(who)) who = names[0];
+  show('stats', `<div class="page">${statBody(S.stats[who], `<h1>Statistik</h1><div class="names glass">${names.map(n => `<button data-do="who" data-v="${esc(n)}" aria-pressed="${n === who}">${esc(n)}</button>`).join('')}</div>`)}</div>`, { withTabs: true, dir });
+  const box = $('.names'), on = $('.names [aria-pressed=true]');
+  box.scrollLeft = on.offsetLeft - box.offsetLeft - 20;
+}
+
+// ---------- Historie ----------
+function best(dir = 0) {
+  const names = S.names.filter(n => S.best[n]);
+  if (!names.length) return show('best', emptyPage('Historie', 'Hier steht später das beste Spiel von jedem Spieler.'), { withTabs: true, dir });
+  const rows = names.map(n => ({ n, link: esc(n) }));
+  const order = ['501', '301', 'clock', 'double'];
+  const col = m => ({ get: r => S.best[r.n][m]?.value ?? null, high: m === 'double', text: (v, r) => `<button data-do="b-info" data-v="${m}" data-n="${esc(r.n)}">${bestText(m, v)}</button>` });
+  show('best', `<div class="page"><div class="top" data-in><h1>Historie</h1><span class="soft">Bestes Spiel pro Spieler</span></div><div class="tablebox glass" data-in>${table(order.map(m => MODES[m]), rows, order.map(col))}</div></div>`, { withTabs: true, dir });
+}
+
+// ---------- Alle Tipps auf Knoepfe ----------
+const actions = {
+  tab: v => openTab(v),
+  setup: () => setup(),
+  start: () => startGame({ ...structuredClone(S.config), start: 0 }),
+  resume: () => play(),
+  mode: v => { draft.mode = v; drawSetup(); },
+  legs: v => { draft.legs = Math.min(9, Math.max(1, draft.legs + Number(v))); drawSetup(); },
+  dout: () => { draft.doubleOut = !draft.doubleOut; drawSetup(); },
+  voice: v => { S.voice = v; setVoice(v); save(); drawSetup(); speak(180); }, // kurze Hoerprobe
+  view: v => { S.view = v; save(); if (modal.classList.contains('on')) { closeModal(); document.body.dataset.view = v; enter($('.bwrap').parentElement); } else drawViews(); },
+  players: () => openPlayers(draft.players, true, l => { draft.players = l; drawSetup(); }),
+  'setup-start': () => { if (!draft.players.length) return actions.players(); S.config = structuredClone(draft); startGame({ ...draft, start: 0 }); },
+  'p-toggle': v => {
+    const i = pick.list.findIndex(p => !p.bot && p.name === v);
+    if (i >= 0) pick.list.splice(i, 1);
+    else if (pick.list.length >= MAX) return drawPlayers(false, `Es können höchstens ${MAX} mitspielen.`);
+    else pick.list.push({ name: v });
+    drawPlayers();
+  },
+  'p-bot': () => {
+    const i = pick.list.findIndex(p => p.bot);
+    if (i >= 0) pick.list.splice(i, 1);
+    else if (pick.list.length >= MAX) return drawPlayers(false, `Es können höchstens ${MAX} mitspielen.`);
+    else pick.list.push({ name: 'Computer', bot: 'mittel' });
+    drawPlayers();
+  },
+  'p-level': v => { pick.list.find(p => p.bot).bot = v; drawPlayers(); },
+  'p-edit': () => { pick.edit = !pick.edit; pick.ask = null; drawPlayers(); },
+  'p-del': v => {
+    if (S.names.length === 1) return drawPlayers(false, 'Mindestens ein Spieler muss bleiben.');
+    if (pick.ask !== v) { pick.ask = v; return drawPlayers(); }
+    store.removePlayer(S, v); pick.list = pick.list.filter(p => p.bot || p.name !== v); pick.ask = null; save(); drawPlayers();
+  },
+  'p-done': () => {
+    if (!pick.list.some(p => !p.bot)) return drawPlayers(false, 'Wähle mindestens einen Spieler aus.');
+    const { done, list } = pick; closeModal(); done(list);
+  },
+  leave: () => { closeModal(); openTab('home'); },
+  views: () => { openModal(`<div class="box glass" data-in style="width:min(100%,${document.body.dataset.form === 'phone' ? 27 : 20}rem);padding:1rem" role="dialog" aria-label="Ansicht wählen"><div class="views" id="views" style="padding:0"></div></div>`); drawViews(); },
+  key: (v, b) => {
+    if (!canThrow()) return;
+    const s = Number(v), m = mult;
+    if (s === 25 && m === 3) return shake(b);
+    b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 90);
+    mult = 1;
+    humanThrow({ s, m });
+  },
+  mult: v => { if (canThrow()) setMult(Number(v) === mult ? 1 : Number(v)); },
+  miss: () => { mult = 1; humanThrow({ s: 0, m: 0 }); },
+  undo: () => {
+    const before = S.current.throws.length;
+    S.current.throws = undo(S.current.config, S.current.throws);
+    if (S.current.throws.length === before) return;
+    save(); timers.forEach(clearTimeout); timers = []; hold = null; mult = 1;
+    const g = state(); drawPlay(g); nextTurn(g);
+  },
+  'res-undo': () => { S.current.throws = undo(S.current.config, S.current.throws); save(); play(); },
+  'res-done': () => { commit(); openTab('home'); },
+  'res-again': () => { const c = commit(); startGame({ ...c, start: ((c.start || 0) + 1) % c.players.length }); },
+  'g-heat': v => { const p = state().players[Number(v)]; openModal(`<div class="box glass" data-in style="width:min(100%,44rem)" role="dialog" aria-label="Spiel von ${esc(p.name)}">${statBody(p, `<button class="round fill" data-do="close" aria-label="Schließen">${ic('x')}</button><h1 class="cut grow">${esc(p.name)}</h1>`)}</div>`); },
+  close: () => closeModal(),
+  't-start': v => startGame({ mode: v, legs: 1, doubleOut: true, players: structuredClone(trainPlayers()), start: 0 }),
+  't-players': () => openPlayers(trainPlayers(), false, l => {
+    const c = S.config || defaultConfig(S.names[0]);
+    S.config = { ...c, players: [...l, ...c.players.filter(p => p.bot)].slice(0, MAX) }; save(); train();
+  }),
+  who: v => { who = v; stats(); },
+  'b-info': (m, b) => {
+    const n = b.dataset.n, r = S.best[n][m], [y, mo, d] = r.date.split('-').map(Number);
+    const day = new Date(y, mo - 1, d).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
+    openModal(`<div class="box glass" data-in style="width:min(100%,24rem)" role="dialog" aria-label="Bestes Spiel"><div class="top"><h1 class="cut">${esc(n)}</h1><button class="round fill" data-do="close" aria-label="Schließen">${ic('x')}</button></div><div class="soft" style="margin-top:.6rem">${MODES[m]}</div><div style="font-size:3.4rem;font-weight:600;letter-spacing:-.04em">${bestText(m, r.value)}</div>${isX01(m) ? `<div style="font-size:1.15rem;font-weight:500">Schnitt ${num(Number(m) / r.value * 3)}</div>` : ''}<div class="soft" style="margin-top:.4rem">${day}${r.vs.length ? ', gegen ' + esc(joinNames(r.vs)) : ''}</div></div>`);
+  },
+};
+document.addEventListener('click', e => {
+  if (e.target === modal) { if (!pick || !$('.chips', modal)) closeModal(); return; }
+  const b = e.target.closest('[data-do]');
+  if (b && !b.disabled) actions[b.dataset.do]?.(b.dataset.v, b);
+});
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target, input = f.elements.n, [n, error] = checkName(input.value);
+  if (f.dataset.formDo === 'welcome') {
+    if (error) { $('#e').textContent = error; return input.focus(); }
+    S.names.push(n); S.config = defaultConfig(n); save(); input.blur(); home();
+  } else {
+    if (error) { $('#pe').textContent = error; return; }
+    S.names.push(n); save();
+    if (pick.list.length < MAX) { pick.list.push({ name: n }); drawPlayers(); } else drawPlayers(false, `${n} ist gespeichert. Es können höchstens ${MAX} mitspielen.`);
+  }
+});
+document.addEventListener('input', e => { const x = e.target.closest('form')?.parentElement.querySelector('.err'); if (x) x.textContent = ''; });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && now === 'play') navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {}); });
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+navigator.storage?.persist?.().catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search.includes('sw'))) navigator.serviceWorker.register('sw.js').catch(() => {});
+home();
