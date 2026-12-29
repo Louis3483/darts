@@ -191,6 +191,20 @@ button.li:active { transform: none; opacity: .7; }
 [data-form=tablet][data-view=board] .slots { flex-direction: column; } [data-form=tablet][data-view=board] .slot { flex: none; }
 [data-form=tablet][data-view=board] .acts { flex-direction: column; } [data-form=tablet][data-view=board] .acts button { flex: none; height: 3.1rem; border-radius: 1.55rem; background: rgba(255,255,255,.2); }
 [data-form=tablet][data-view=board] .flip .me { text-align: right; transform-origin: 100% 0; } [data-form=tablet][data-view=board] .flip .oth { text-align: left; transform-origin: 0 0; }
+.playg .acts button.miss { background: #C8372C; font-weight: 600; } .playg.locked .acts .miss { opacity: .45; }
+
+/* Fenster nach dem dritten Pfeil */
+.turn { width: min(100%, 27rem); }
+.turn .sum { font-size: 4rem; font-weight: 600; letter-spacing: -.045em; line-height: 1.05; white-space: nowrap; } .turn .sum small { font-size: 1.2rem; font-weight: 500; letter-spacing: 0; margin-left: .5rem; }
+.turn .sum.bad { font-size: 2.6rem; line-height: 4.2rem; letter-spacing: -.03em; color: var(--bad); }
+.count { position: relative; flex: none; width: 4.6rem; height: 4.6rem; display: grid; place-items: center; font-size: 2rem; } .count b { font-weight: 600; }
+.count svg { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke: rgba(255,255,255,.2); stroke-width: 3.6; }
+.count .left { stroke: var(--cream); stroke-dasharray: 100; animation: count linear forwards; }
+@keyframes count { to { stroke-dashoffset: 100; } }
+.darts { display: flex; gap: .5rem; margin-top: .9rem; }
+.darts span { flex: 1; min-width: 0; height: 2.2rem; border-radius: .8rem; background: rgba(0,0,0,.36); display: grid; place-items: center; font-weight: 500; white-space: nowrap; } .darts .no { color: var(--bad); }
+.turn .pair { margin-top: 1rem; } .turn .pair .pill { height: 3.6rem; border-radius: 1.8rem; font-size: 1.15rem; }
+
 /* Tabellen, Statistik */
 .tablebox { border-radius: 1.7rem; padding: .5rem 1.4rem .7rem; min-height: 0; overflow: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 1.08rem; }
