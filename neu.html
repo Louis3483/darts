@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="de" style="background:#000">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Darts</title>
+<!-- Holt die neueste Fassung, auch wenn im Browser noch eine alte gespeichert ist. Spieler und Statistik werden nicht angefasst. -->
+<body style="color:#fff;font:600 20px system-ui;text-align:center;padding-top:30vh">Neueste Fassung wird geladen …
+<script>
+(async () => {
+  try {
+    await (await navigator.serviceWorker.getRegistration('./'))?.unregister();
+    for (const n of await caches.keys()) if (/^darts-\d+$/.test(n)) await caches.delete(n);
+    await fetch('./', { cache: 'reload' });
+  } catch { /* dann eben ohne */ }
+  location.replace('./');
+})();
+</script>
