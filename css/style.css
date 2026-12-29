@@ -68,7 +68,8 @@ body[data-tabs="1"] #tabs { transform: translate(-50%, 0); visibility: visible; 
 button.li:active { transform: none; opacity: .7; }
 .seg { position: relative; display: flex; border-radius: 1.4rem; padding: .2rem; background: rgba(0,0,0,.32); }
 .seg button { flex: 1; min-width: 4rem; height: 2.35rem; border-radius: 1.2rem; font-size: 1rem; font-weight: 500; padding: 0 .8rem; }
-.seg.lang button { flex: none; min-width: 0; padding: 0 .85rem; }
+.seg.lang button { flex: none; min-width: 0; padding: 0 .85rem; } .seg button:disabled { opacity: .4; cursor: default; transform: none; }
+[data-form=phone] .list > * { min-height: 2.86rem; }
 .seg button[aria-pressed=true] { background: var(--cream); color: #14100A; }
 .step { display: flex; align-items: center; gap: .3rem; }
 .step b { width: 2rem; text-align: center; font-weight: 600; }
@@ -97,11 +98,11 @@ button.li:active { transform: none; opacity: .7; }
 .chip i { font-style: normal; font-size: .85rem; min-width: 1.35rem; height: 1.35rem; border-radius: .7rem; background: #14100A; color: var(--cream); display: grid; place-items: center; }
 
 /* Spiel */
-.playg { height: 100%; display: grid; gap: .7rem; position: relative; }
+/* isolation: Tasten und Scheibe duerfen nie ueber Fenstern oder Effekten liegen */
+.playg { height: 100%; display: grid; gap: .7rem; position: relative; isolation: isolate; }
 .panel { border-radius: 1.9rem; }
 .playg > :not(.panel):not(.loupe) { position: relative; z-index: 1; }
 .ctl { grid-area: ctl; display: flex; align-items: center; gap: .5rem; }
-.ctl .pill { display: flex; align-items: center; gap: .4rem; padding: 0 1rem; font-weight: 500; }
 .ctl .i { width: 1.25rem; height: 1.25rem; }
 .side { grid-area: side; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; }
 .me .nm { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; font-size: 1.2rem; font-weight: 600; }
@@ -154,17 +155,27 @@ button.li:active { transform: none; opacity: .7; }
 [data-form=phone][data-view=board] .me .pts { font-size: 4.8rem; }
 [data-form=phone][data-view=board] .oth.one b { font-size: 1.5rem; }
 
-[data-form=tablet][data-view=board] { --b: min(calc(100vw - 25.4rem - max(1.6rem, var(--sl)) - max(1.6rem, var(--sr))), calc(100vh - 2.4rem)); }
-[data-form=tablet][data-view=board] .playg { grid-template: "ctl board oth" auto "me board oth" minmax(0, 1fr) "slots board acts" auto / 11.5rem 1fr 11.5rem; gap: 1.2rem; }
+/* iPad mit Dartscheibe: Die Scheibe nimmt fast die ganze Hoehe ein. Wer dran ist, hat die breite Seite, die andere wird schmal. */
+[data-form=tablet][data-view=board] { --big: 9.8rem; --small: 5.4rem;
+  --b: min(calc(100vw - 16.4rem - 2 * max(.9rem, var(--sl), var(--sr))), calc(100vh - 1.6rem)); }
+[data-form=tablet][data-view=board] #screen { padding: .8rem max(.9rem, var(--sr)) .8rem max(.9rem, var(--sl)); }
+[data-form=tablet][data-view=board] .playg { grid-template: "ctl board ." auto "me board oth" minmax(0, 1fr) "slots board oth" auto "acts board oth" auto / var(--big) 1fr var(--small); gap: .9rem .5rem; padding: max(0rem, var(--st) - .8rem) 0 max(0rem, var(--sb) - .8rem); transition: grid-template-columns .55s var(--ease); }
+[data-form=tablet][data-view=board] .playg.flip { grid-template: "ctl board ." auto "oth board me" minmax(0, 1fr) "oth board slots" auto "oth board acts" auto / var(--small) 1fr var(--big); }
+[data-form=tablet][data-view=board] .bwrap { grid-row: 1 / -1; margin: calc(-1 * max(0rem, var(--st) - .8rem)) -2rem calc(-1 * max(0rem, var(--sb) - .8rem)); pointer-events: none; }
+[data-form=tablet][data-view=board] .dboard { pointer-events: auto; }
 [data-form=tablet][data-view=board] .side { display: contents; }
 [data-form=tablet][data-view=board] .panel { display: none; }
-[data-form=tablet][data-view=board] .me { grid-area: me; } [data-form=tablet][data-view=board] .me .pts { font-size: 5.9rem; }
-[data-form=tablet][data-view=board] .oth { grid-area: oth; align-content: start; grid-template-columns: 1fr; gap: 1.1rem; padding-top: .3rem; }
-[data-form=tablet][data-view=board] .oth div { flex-direction: column; align-items: flex-end; gap: 0; font-size: 1.15rem; }
-[data-form=tablet][data-view=board] .oth b { font-size: 2.6rem; line-height: 1.05; letter-spacing: -.03em; } [data-form=tablet][data-view=board] .oth.one b { font-size: 5.2rem; letter-spacing: -.05em; }
+[data-form=tablet][data-view=board] .me { grid-area: me; min-width: 0; transform-origin: 0 0; }
+[data-form=tablet][data-view=board] .me .nm { flex-direction: column; align-items: stretch; gap: 0; font-size: 1.35rem; }
+[data-form=tablet][data-view=board] .me .nm small { min-height: 1.1rem; }
+[data-form=tablet][data-view=board] .me .pts { font-size: 5.1rem; }
+[data-form=tablet][data-view=board] .oth { grid-area: oth; min-width: 0; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; text-align: right; transform-origin: 100% 0; }
+[data-form=tablet][data-view=board] .oth div { flex-direction: column; align-items: stretch; gap: 0; font-size: 1rem; }
+[data-form=tablet][data-view=board] .oth small { display: block; }
+[data-form=tablet][data-view=board] .oth b { font-size: 2.3rem; line-height: 1.1; letter-spacing: -.04em; } [data-form=tablet][data-view=board] .oth.one b { font-size: 2.7rem; }
 [data-form=tablet][data-view=board] .slots { flex-direction: column; } [data-form=tablet][data-view=board] .slot { flex: none; }
-[data-form=tablet][data-view=board] .acts { flex-direction: column; justify-content: flex-end; } [data-form=tablet][data-view=board] .acts button { flex: none; height: 3.1rem; border-radius: 1.55rem; background: rgba(255,255,255,.2); }
-
+[data-form=tablet][data-view=board] .acts { flex-direction: column; } [data-form=tablet][data-view=board] .acts button { flex: none; height: 3.1rem; border-radius: 1.55rem; background: rgba(255,255,255,.2); }
+[data-form=tablet][data-view=board] .flip .me { text-align: right; transform-origin: 100% 0; } [data-form=tablet][data-view=board] .flip .oth { text-align: left; transform-origin: 0 0; }
 /* Tabellen, Statistik */
 .tablebox { border-radius: 1.7rem; padding: .5rem 1.4rem .7rem; min-height: 0; overflow: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 1.08rem; }
