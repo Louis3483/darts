@@ -2,7 +2,7 @@
 import { replay, undo, checkout, average, label, isX01, value, botThrow, BOTS } from './engine.js';
 import * as store from './store.js';
 import { boardHTML, drawMarks, attachBoard, heatHTML } from './board.js';
-import { enter, pop, slide, shake, countTo, burst, speak, setVoice, wakeVoice } from './fx.js';
+import { enter, pop, slide, grow, shake, countTo, burst, speak, setVoice, wakeVoice, resumeVoice } from './fx.js';
 
 const $ = (q, r = document) => r.querySelector(q);
 const $$ = (q, r = document) => [...r.querySelectorAll(q)];
@@ -20,7 +20,7 @@ const ICONS = {
   chart: '<path d="M5 20v-7M12 20V4M19 20v-11"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.4 2"/>',
   tune: '<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>', down: '<path d="M6 9.5l6 6 6-6"/>', right: '<path d="M9.5 6l6 6-6 6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>', right: '<path d="M9.5 6l6 6-6 6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const num = (n, d = 1) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -108,9 +108,12 @@ function drawSetup() {
     <button class="li" data-do="players"><span>Spieler</span><span class="row soft" style="min-width:0"><span class="cut">${esc(c.players.map(p => p.name).join(', ')) || 'Auswählen'}</span>${ic('right')}</span></button>
     <div><span>Legs zum Sieg</span><span class="step"><button data-do="legs" data-v="-1" aria-label="Weniger Legs">−</button><b>${c.legs}</b><button data-do="legs" data-v="1" aria-label="Mehr Legs">+</button></span></div>
     <button class="li" role="switch" aria-checked="${c.doubleOut}" data-do="dout"><span>Mit Double beenden</span><span class="sw"></span></button>
-    <div><span>Ansage</span><span class="seg lang">${[['', 'Aus'], ['de', 'Deutsch'], ['en', 'Englisch']].map(([k, t]) => `<button data-do="voice" data-v="${k}" aria-pressed="${S.voice === k}">${t}</button>`).join('')}</span></div>`;
+    <div><span>Ansage</span><span class="seg lang">${[['', 'Aus'], ['de', 'Deutsch'], ['en', 'Englisch']].map(([k, t]) => `<button data-do="voice" data-v="${k}" aria-pressed="${S.voice === k}">${t}</button>`).join('')}</span></div>
+    <div><span>Stimme</span><span class="seg lang">${[['ruhig', 'Ruhig'], ['turnier', 'WM-Finale']].map(([k, t]) => `<button data-do="caller" data-v="${k}" aria-pressed="${S.caller === k}" ${S.voice ? '' : 'disabled'}>${t}</button>`).join('')}</span></div>`;
   drawViews();
 }
+// Nach dem Umstellen gibt es eine kurze Hoerprobe
+function sample() { setVoice(S.voice, S.caller); save(); drawSetup(); speak(180, 2); }
 function drawViews() {
   const phone = document.body.dataset.form === 'phone';
   const pic = {
@@ -158,11 +161,11 @@ function startGame(config) {
 }
 function play() {
   if (!S.current) return openTab('home');
-  setVoice(S.voice); wakeVoice();
+  setVoice(S.voice, S.caller); wakeVoice();
   if (S.view === 'cam') S.view = 'pad';
   document.body.dataset.view = S.view;
   show('play', `<div class="playg"><div class="panel glass" data-in></div>
-    <div class="ctl" data-in><button class="round fill" data-do="leave" aria-label="Zur Startseite">${ic('x')}</button><button class="pill fill" data-do="views">Ansicht ${ic('down')}</button></div>
+    <div class="ctl" data-in><button class="round fill" data-do="leave" aria-label="Zur Startseite">${ic('x')}</button></div>
     <div class="side" data-in><div class="me"><div class="nm"><span class="cut" id="nm"></span><small id="sm"></small></div><div class="pts" id="pts"></div><div class="tip" id="tip"></div></div><div class="oth" id="oth"></div></div>
     <div class="slots" id="slots" data-in></div>
     <div class="bwrap" data-in>${boardHTML()}</div>
@@ -199,7 +202,8 @@ function addThrow(d) {
   if (!ended) { if (isBot(g, g.cur)) nextTurn(g); return; }
 
   const v = g.lastVisit, x01 = isX01(g.mode);
-  speak(x01 ? v.points : v.hits); // immer nur die Zahl: Punkte der Aufnahme, im Training die Treffer
+  const big = g.over || g.legWon !== null || (x01 && v.points === 180);
+  speak(x01 ? v.points : v.hits, big ? 2 : x01 && v.points >= 100 ? 1 : 0); // immer nur die Zahl: Punkte der Aufnahme, im Training die Treffer
   let wait = 1050;
   if (g.over) {
     const names = joinNames(g.winners.map(i => g.players[i].name));
@@ -238,7 +242,14 @@ function drawPlay(g) {
   $('#nm').textContent = p.name;
   $('#sm').textContent = x01 && c.legs > 1 ? plural(p.legs, 'Leg', 'Legs') : g.mode === 'double' ? `Runde ${Math.min(20, p.rounds + (hold ? 0 : 1))} von 20` : '';
   const pts = $('#pts');
-  if (shown !== i && shown !== null) { delete pts.dataset.v; slide($('.me')); }
+  // Zu zweit hat auf dem iPad jeder seine Seite: Spieler 1 links, Spieler 2 rechts. Wer dran ist, wird gross.
+  const flip = g.players.length === 2 && i === 1;
+  $('.playg').classList.toggle('flip', flip);
+  if (shown !== i && shown !== null) {
+    delete pts.dataset.v;
+    if (document.body.dataset.form === 'tablet' && S.view === 'board') { grow($('.me'), .5); if (g.players.length === 2) { grow($('.oth'), 1.8); [$('#slots'), $('.acts')].forEach(e => slide(e, flip ? 1 : -1)); } }
+    else slide($('.me'));
+  }
   shown = i;
   if (x01) countTo(pts, finished ? 0 : p.score);
   else { const t = Math.min(20, p.target - (hold && g.mode === 'double' ? 1 : 0)), text = g.mode === 'double' ? 'D' + t : String(t); if (pts.textContent !== text) { pts.textContent = text; pop(pts); } }
@@ -348,8 +359,9 @@ const actions = {
   mode: v => { draft.mode = v; drawSetup(); },
   legs: v => { draft.legs = Math.min(9, Math.max(1, draft.legs + Number(v))); drawSetup(); },
   dout: () => { draft.doubleOut = !draft.doubleOut; drawSetup(); },
-  voice: v => { S.voice = v; setVoice(v); save(); drawSetup(); speak(180); }, // kurze Hoerprobe
-  view: v => { S.view = v; save(); if (modal.classList.contains('on')) { closeModal(); document.body.dataset.view = v; enter($('.bwrap').parentElement); } else drawViews(); },
+  voice: v => { S.voice = v; sample(); },
+  caller: v => { S.caller = v; sample(); },
+  view: v => { S.view = v; save(); drawViews(); },
   players: () => openPlayers(draft.players, true, l => { draft.players = l; drawSetup(); }),
   'setup-start': () => { if (!draft.players.length) return actions.players(); S.config = structuredClone(draft); startGame({ ...draft, start: 0 }); },
   'p-toggle': v => {
@@ -378,7 +390,6 @@ const actions = {
     const { done, list } = pick; closeModal(); done(list);
   },
   leave: () => { closeModal(); openTab('home'); },
-  views: () => { openModal(`<div class="box glass" data-in style="width:min(100%,${document.body.dataset.form === 'phone' ? 27 : 20}rem);padding:1rem" role="dialog" aria-label="Ansicht wählen"><div class="views" id="views" style="padding:0"></div></div>`); drawViews(); },
   key: (v, b) => {
     if (!canThrow()) return;
     const s = Number(v), m = mult;
@@ -418,6 +429,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-do]');
   if (b && !b.disabled) actions[b.dataset.do]?.(b.dataset.v, b);
 });
+for (const t of ['pointerup', 'touchend']) document.addEventListener(t, resumeVoice); // holt den Ton zurueck, falls das Geraet ihn angehalten hat
 document.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target, input = f.elements.n, [n, error] = checkName(input.value);
@@ -436,5 +448,15 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 navigator.storage?.persist?.().catch(() => {});
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search.includes('sw'))) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search.includes('sw'))) {
+  const old = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Neue Fassung geladen: gleich zeigen, aber nie mitten im Spiel
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (old && now === 'home') location.reload(); });
+  // Alle Ansagen auf das Geraet holen, damit sie auch ohne Internet gehen
+  navigator.serviceWorker.ready.then(async () => {
+    const c = await caches.open('darts-ton-1');
+    for (const f of ['ruhig-de', 'turnier-de', 'ruhig-en', 'turnier-en']) if (!await c.match(`ton/${f}.bin`)) await c.add(`ton/${f}.bin`);
+  }).catch(() => {});
+}
 home();

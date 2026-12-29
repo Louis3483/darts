@@ -4,7 +4,7 @@ import { isX01 } from './engine.js';
 const KEY = 'darts.v1';
 
 export function empty() {
-  return { names: [], config: null, view: 'pad', voice: 'de', stats: {}, best: {}, current: null };
+  return { names: [], config: null, view: 'pad', voice: 'de', caller: 'ruhig', stats: {}, best: {}, current: null };
 }
 
 export function load() {

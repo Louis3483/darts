@@ -1,4 +1,4 @@
-// Bewegungen und Sprachansage
+// Bewegungen und Ansage
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const EASE = 'cubic-bezier(.2,.8,.2,1)';
 
@@ -15,6 +15,10 @@ export function pop(el) {
 }
 export function slide(el, dir = 1) {
   if (el && !calm()) el.animate([{ opacity: 0, transform: `translateX(${dir * 1.6}rem)` }, { opacity: 1, transform: 'none' }], { duration: 380, easing: EASE });
+}
+// Waechst oder schrumpft von einer anderen Groesse auf die richtige
+export function grow(el, from) {
+  if (el && !calm()) el.animate([{ transform: `scale(${from})`, opacity: .3 }, { transform: 'none', opacity: 1 }], { duration: 550, easing: EASE });
 }
 export function shake(el) {
   if (el && !calm()) el.animate([0, -.5, .5, -.3, .3, 0].map(x => ({ transform: `translateX(${x}rem)` })), { duration: 360 });
@@ -57,27 +61,66 @@ export function burst(text, ms = 1500) {
   setTimeout(() => parts.forEach(p => p.remove()), ms + 100);
 }
 
-// ---------- Sprache ----------
-let voiceLang = 'de'; // 'de', 'en' oder '' fuer aus
-export const setVoice = lang => { voiceLang = lang; if (!lang) globalThis.speechSynthesis?.cancel(); };
-// Bekannte, gut klingende Stimmen zuerst (iPhone und iPad, Windows, Android). Sonst waehlt das Geraet selbst eine passende.
-const VOICES = {
-  de: { code: 'de-DE', good: ['Anna', 'Petra', 'Helena', 'Markus', 'Katja', 'Hedda', 'Google Deutsch'] },
-  en: { code: 'en-GB', good: ['Daniel', 'George', 'Hazel', 'Ryan', 'Sonia', 'Google UK English Male'] },
-};
-function findVoice() {
-  const list = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(voiceLang) && (v.localService || navigator.onLine));
-  for (const n of VOICES[voiceLang].good) { const v = list.find(x => x.name.includes(n)); if (v) return v; }
-  return null;
+// ---------- Ansage ----------
+// Fertig aufgenommene Zahlen statt der Vorlesefunktion des Geraets: klingt ueberall gleich und bricht nicht ab.
+// Jede Datei in ton/ enthaelt 184 Startstellen (je 4 Byte) und dahinter die einzelnen Aufnahmen als MP3.
+// Stellen 0 bis 180 sind die Zahlen, 181 ist Applaus, 182 grosser Jubel (nur Turnier).
+let lang = 'de', caller = 'ruhig', ctx = null, out = null, busy = 0, waiting = null;
+const packs = {};
+
+function pack() {
+  const name = `${caller}-${lang}`;
+  return packs[name] ||= fetch(`ton/${name}.bin`).then(r => { if (!r.ok) throw Error(r.status); return r.arrayBuffer(); }).catch(() => { delete packs[name]; return null; });
 }
-let speaking = null; // festhalten, sonst brechen manche Browser mitten im Satz ab
-export function speak(text) {
-  if (!voiceLang || !globalThis.speechSynthesis) return;
-  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
-  const u = speaking = new SpeechSynthesisUtterance(String(text)), v = findVoice();
-  u.lang = VOICES[voiceLang].code; u.rate = 1.05;
-  if (v) u.voice = v;
-  speechSynthesis.speak(u);
+async function clip(n) {
+  const data = await pack();
+  if (!data) return null;
+  const at = new Uint32Array(data, 0, 184), a = at[n], b = at[n + 1];
+  return b > a ? ctx.decodeAudioData(data.slice(a, b)) : null;
 }
-// Das iPhone erlaubt Sprache erst nach einem Tipp auf den Bildschirm
-export function wakeVoice() { if (voiceLang && globalThis.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance('')); }
+function start(buffer, delay = 0) {
+  const s = ctx.createBufferSource();
+  s.buffer = buffer; s.connect(out); s.start(ctx.currentTime + delay);
+}
+// Laeuft noch eine Ansage, wartet die neue, bis sie fertig ist. Es wird nie mitten im Wort abgebrochen.
+function next() {
+  if (!waiting) return;
+  const rest = busy - ctx.currentTime;
+  if (rest > 0) { setTimeout(next, rest * 1000 + 20); return; }
+  const { voice, crowd } = waiting;
+  waiting = null; busy = ctx.currentTime + voice.duration - (caller === 'turnier' ? .7 : 0); // der Nachhall der Halle darf ueberlappen
+  start(voice);
+  if (crowd) start(crowd, Math.max(.3, voice.duration - 1.5));
+}
+
+export function setVoice(l, c) {
+  lang = l; caller = c;
+  if (lang) pack(); // schon vorher laden, damit die erste Ansage sofort kommt
+}
+// Das iPhone erlaubt Ton erst nach einem Tipp. Darum hier, wenn ein Spiel oder eine Hoerprobe startet.
+export function wakeVoice() {
+  if (!lang) return;
+  if (!ctx) {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback'; // auch bei stummgeschaltetem Geraet
+    ctx = new (globalThis.AudioContext || globalThis.webkitAudioContext)();
+    out = ctx.createDynamicsCompressor(); // Stimme und Jubel zusammen duerfen nicht uebersteuern
+    out.threshold.value = -4; out.knee.value = 0; out.ratio.value = 20; out.attack.value = .002; out.release.value = .15;
+    out.connect(ctx.destination);
+  }
+  resumeVoice();
+}
+// Nach einem Anruf oder dem Sperren haelt das Geraet den Ton an. Der naechste Tipp holt ihn zurueck.
+export function resumeVoice() { if (lang && ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); }
+// cheer: 0 ohne, 1 Applaus, 2 grosser Jubel (nur bei der Turnier-Stimme)
+export async function speak(n, cheer = 0) {
+  if (!lang) return;
+  wakeVoice();
+  try {
+    const [voice, crowd] = await Promise.all([clip(n), cheer && caller === 'turnier' ? clip(180 + cheer) : null]);
+    if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 500))]);
+    if (!voice || ctx.state !== 'running') return; // lieber still als viel zu spaet
+    const idle = !waiting;
+    waiting = { voice, crowd };
+    if (idle) next();
+  } catch { /* ohne Ton geht das Spiel normal weiter */ }
+}
