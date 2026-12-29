@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://dartscheibe-46cad-default-rtdb.europe-west1.firebasedatabase.app; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Darts</title>
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
@@ -15,6 +16,7 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body data-scene="home">
+<div id="edge" aria-hidden="true"></div>
 <div id="bg" aria-hidden="true"><div class="photo"></div><div class="blur"></div></div>
 <main id="screen"></main>
 <nav id="tabs" class="glass" aria-label="Hauptmenü"></nav>
