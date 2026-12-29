@@ -2,7 +2,8 @@
 import { replay, undo, checkout, average, label, isX01, value, botThrow, BOTS } from './engine.js';
 import * as store from './store.js';
 import { boardHTML, drawMarks, attachBoard, heatHTML } from './board.js';
-import { enter, pop, slide, grow, shake, countTo, burst, speak, setVoice, wakeVoice, resumeVoice } from './fx.js';
+import { enter, pop, slide, grow, shake, countTo, burst, speak, sample, stopSample, setVoice, wakeVoice, resumeVoice } from './fx.js';
+import * as sync from './sync.js';
 
 const $ = (q, r = document) => r.querySelector(q);
 const $$ = (q, r = document) => [...r.querySelectorAll(q)];
@@ -21,6 +22,7 @@ const ICONS = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.4 2"/>',
   tune: '<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>', right: '<path d="M9.5 6l6 6-6 6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  more: '<g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></g>',
 };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const num = (n, d = 1) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -36,12 +38,15 @@ tabs.innerHTML = '<span class="mark"></span>' + TABS.map(([k, t, i]) => `<button
 function form() {
   const phone = innerWidth / innerHeight > 1.7;
   document.body.dataset.form = phone ? 'phone' : 'tablet';
+  // iPad: Meldet das Geraet keine Hoehe fuer die Leiste mit der Uhrzeit, obwohl sie ueber der App liegt, nehmen wir die uebliche.
+  const root = document.documentElement, none = !parseFloat(getComputedStyle(root).getPropertyValue('--st'));
+  if (!phone && none && navigator.standalone && innerHeight >= Math.min(screen.width, screen.height)) root.style.setProperty('--st', '24px');
 }
 addEventListener('resize', form); form();
 
 function show(name, html, { scene = 'blur', withTabs = false, dir = 0 } = {}) {
   now = name;
-  stopPlay();
+  stopPlay(); stopSample();
   document.body.dataset.scene = scene;
   document.body.dataset.tabs = withTabs ? '1' : '0';
   if (name !== 'play') delete document.body.dataset.view;
@@ -60,11 +65,17 @@ function openTab(name) {
   ({ home, train, stats, best }[name])(dir);
 }
 function openModal(html) {
+  stopSample();
   modal.innerHTML = html;
   modal.classList.add('on');
   enter(modal);
 }
-function closeModal() { modal.classList.remove('on'); modal.innerHTML = ''; }
+let stale = false; // Beim Abgleich kam etwas Neues an, waehrend ein Fenster offen war
+function closeModal() {
+  link = null; modal.classList.remove('on'); modal.innerHTML = '';
+  if (stale && now === tab) openTab(tab);
+  stale = false;
+}
 
 // ---------- Einstellungen eines Spiels ----------
 const people = c => c.players.filter(p => !p.bot);
@@ -112,8 +123,8 @@ function drawSetup() {
     <div><span>Stimme</span><span class="seg lang">${[['ruhig', 'Ruhig'], ['turnier', 'WM-Finale']].map(([k, t]) => `<button data-do="caller" data-v="${k}" aria-pressed="${S.caller === k}" ${S.voice ? '' : 'disabled'}>${t}</button>`).join('')}</span></div>`;
   drawViews();
 }
-// Nach dem Umstellen gibt es eine kurze Hoerprobe
-function sample() { setVoice(S.voice, S.caller); save(); drawSetup(); speak(180, 2); }
+// Nach dem Umstellen gibt es eine kurze Hoerprobe. Sie endet beim naechsten Umstellen und beim Verlassen der Seite.
+function trySound() { setVoice(S.voice, S.caller); save(); drawSetup(); sample(180, 2); }
 function drawViews() {
   const phone = document.body.dataset.form === 'phone';
   const pic = {
@@ -138,7 +149,7 @@ function drawPlayers(first, error = '') {
     ${p.edit ? '' : `<form class="row" style="margin-top:.9rem" data-form-do="p-add"><input class="field grow" name="n" maxlength="12" autocomplete="off" autocapitalize="words" placeholder="Neuer Spieler" aria-label="Neuer Spieler" aria-describedby="pe"><button class="round fill" aria-label="Hinzufügen">${ic('plus')}</button></form>`}
     <p class="err" id="pe" aria-live="polite" style="margin-bottom:-.6rem">${esc(error)}</p>
     <div class="chips">${S.names.map(chip).join('')}${p.bot && !p.edit ? `<button class="chip" data-do="p-bot" aria-pressed="${!!b}">${b ? `<i>${p.list.indexOf(b) + 1}</i>` : ''}Computer</button>` : ''}</div>
-    ${b && !p.edit ? `<div class="seg">${Object.entries(BOTS).map(([k, v]) => `<button data-do="p-level" data-v="${k}" aria-pressed="${b.bot === k}">${v.name}</button>`).join('')}</div>` : ''}</div>`;
+    ${b && !p.edit ? `<div class="seg six">${Object.entries(BOTS).map(([k, v]) => `<button data-do="p-level" data-v="${k}" aria-pressed="${b.bot === k}">${v.name}</button>`).join('')}</div><p class="soft" style="margin-top:.6rem;text-align:center">Der Computer wirft im Schnitt etwa ${BOTS[b.bot].avg} Punkte mit drei Pfeilen.</p>` : ''}</div>`;
   if (first) openModal(html); else modal.innerHTML = html;
 }
 function checkName(raw) {
@@ -298,6 +309,7 @@ function result() {
     { get: p => Math.min(20, p.target), high: true, text: v => v }, { get: p => p.darts, high: false, text: v => v }, { get: share('hit'), high: true, text: percent }]);
   else html = table(['Treffer', 'Pfeile', 'Trefferquote'], rows, [
     { get: p => p.hit, high: true, text: v => v }, { get: p => p.darts, high: false, text: v => v }, { get: share('hit'), high: true, text: percent }]);
+  doSync();
   show('result', `<div class="page"><div class="top" data-in><h1 class="cut">${solo ? 'Geschafft' : g.winners.length > 1 ? 'Unentschieden' : esc(names) + ' gewinnt'}</h1><div class="row"><button class="pill glass" data-do="res-undo">Zurück</button><button class="pill glass" data-do="res-done">Fertig</button><button class="pill solid" data-do="res-again">Nochmal</button></div></div>
     <div class="tablebox glass" data-in>${html}</div></div>`);
 }
@@ -307,14 +319,23 @@ function commit() {
   const { config } = S.current, g = state();
   if (g.over) store.record(S, config, g, today());
   S.current = null;
-  save();
+  save(); doSync();
   return config;
 }
+// Steht ein fertiges Spiel noch auf dem Bildschirm, zaehlt es schon mit. "Zurueck" nimmt es auch auf den anderen Geraeten wieder heraus.
+function live() {
+  const g = S.current && state();
+  if (!g?.over) return S;
+  const s = structuredClone(S);
+  store.record(s, S.current.config, g, today());
+  return s;
+}
+const all = () => store.totals(live());
 
 // ---------- Training ----------
 function train(dir = 0) {
-  const who = trainPlayers();
-  const card = (m, text) => { const b = who.length === 1 && S.best[who[0].name]?.[m]; return `<div class="tcard glass" data-in><h1>${MODES[m]}</h1><p>${text}</p>${b ? `<div style="font-weight:500">Bestes Spiel: ${bestText(m, b.value)}</div>` : ''}<button class="pill solid" data-do="t-start" data-v="${m}">Start</button></div>`; };
+  const who = trainPlayers(), done = all().best;
+  const card = (m, text) => { const b = who.length === 1 && done[who[0].name]?.[m]; return `<div class="tcard glass" data-in><h1>${MODES[m]}</h1><p>${text}</p>${b ? `<div style="font-weight:500">Bestes Spiel: ${bestText(m, b.value)}</div>` : ''}<button class="pill solid" data-do="t-start" data-v="${m}">Start</button></div>`; };
   show('train', `<div class="page"><div class="top" data-in><h1>Training</h1><button class="pill glass" data-do="t-players" style="max-width:60%"><span class="cut" style="display:block">${esc(joinNames(who.map(p => p.name)))}</span></button></div>
     <div class="two">${card('clock', 'Triff die Felder 1 bis 20 der Reihe nach. Single, Double und Triple zählen gleich.')}${card('double', 'Drei Pfeile auf jedes Double von 1 bis 20. Jeder Treffer zählt.')}</div></div>`, { withTabs: true, dir });
 }
@@ -326,41 +347,99 @@ const bestText = (m, v) => m === 'double' ? plural(v, 'Treffer', 'Treffer') : pl
 
 // ---------- Statistik ----------
 let who = null;
-const emptyPage = (title, text) => `<div class="page"><div class="top" data-in><h1>${title}</h1></div><div class="empty glass" data-in><h1>Noch keine Spiele</h1><p>${text}</p><button class="pill solid" data-do="tab" data-v="home">Zum Spiel</button></div></div>`;
+const MORE = `<button class="round glass" data-do="data" aria-label="Abgleichen und Zurücksetzen">${ic('more')}</button>`;
+const emptyPage = (title, text) => `<div class="page"><div class="top" data-in><h1>${title}</h1>${MORE}</div><div class="empty glass" data-in><h1>Noch keine Spiele</h1><p>${text}</p><button class="pill solid" data-do="tab" data-v="home">Zum Spiel</button></div></div>`;
 function statBody(p, head) {
   return `<div class="stat"><div class="left"><div class="top" data-in>${head}</div><div data-in><div class="nums"><div><div class="soft">Durchschnitt, 3 Pfeile</div><div class="a">${num(average(p))}</div></div><div style="text-align:right"><div class="soft">Bester Wurf</div><div class="b">${p.best}</div></div></div>
     <div class="quota glass">${[['Triple', p.tri], ['Double', p.dbl], ['Daneben', p.miss]].map(([t, v]) => `<div><span>${t}</span><b>${pct(v, p.darts)}</b><span>${plural(v, 'Pfeil', 'Pfeile')}</span></div>`).join('')}</div></div></div><div data-in>${heatHTML(p.hits)}</div></div>`;
 }
 function stats(dir = 0) {
-  const names = S.names.filter(n => S.stats[n]);
+  const sum = all().stats, names = S.names.filter(n => sum[n]);
   if (!names.length) return show('stats', emptyPage('Statistik', 'Nach deinem ersten Spiel mit 501 oder 301 siehst du hier deine Werte.'), { withTabs: true, dir });
   if (!names.includes(who)) who = names[0];
-  show('stats', `<div class="page">${statBody(S.stats[who], `<h1>Statistik</h1><div class="names glass">${names.map(n => `<button data-do="who" data-v="${esc(n)}" aria-pressed="${n === who}">${esc(n)}</button>`).join('')}</div>`)}</div>`, { withTabs: true, dir });
+  show('stats', `<div class="page">${statBody(sum[who], `<h1>Statistik</h1><div class="names glass">${names.map(n => `<button data-do="who" data-v="${esc(n)}" aria-pressed="${n === who}">${esc(n)}</button>`).join('')}</div>${MORE}`)}</div>`, { withTabs: true, dir });
   const box = $('.names'), on = $('.names [aria-pressed=true]');
   box.scrollLeft = on.offsetLeft - box.offsetLeft - 20;
 }
 
 // ---------- Historie ----------
 function best(dir = 0) {
-  const names = S.names.filter(n => S.best[n]);
+  const games = all().best, names = S.names.filter(n => games[n]);
   if (!names.length) return show('best', emptyPage('Historie', 'Hier steht später das beste Spiel von jedem Spieler.'), { withTabs: true, dir });
   const rows = names.map(n => ({ n, link: esc(n) }));
   const order = ['501', '301', 'clock', 'double'];
-  const col = m => ({ get: r => S.best[r.n][m]?.value ?? null, high: m === 'double', text: (v, r) => `<button data-do="b-info" data-v="${m}" data-n="${esc(r.n)}">${bestText(m, v)}</button>` });
-  show('best', `<div class="page"><div class="top" data-in><h1>Historie</h1><span class="soft">Bestes Spiel pro Spieler</span></div><div class="tablebox glass" data-in>${table(order.map(m => MODES[m]), rows, order.map(col))}</div></div>`, { withTabs: true, dir });
+  const col = m => ({ get: r => games[r.n][m]?.value ?? null, high: m === 'double', text: (v, r) => `<button data-do="b-info" data-v="${m}" data-n="${esc(r.n)}">${bestText(m, v)}</button>` });
+  show('best', `<div class="page"><div class="top" data-in><h1>Historie</h1><div class="row"><span class="soft">Bestes Spiel pro Spieler</span>${MORE}</div></div><div class="tablebox glass" data-in>${table(order.map(m => MODES[m]), rows, order.map(col))}</div></div>`, { withTabs: true, dir });
+}
+
+// ---------- Zuruecksetzen und Abgleich ----------
+const CLOSE = `<button class="round fill" data-do="close" aria-label="Schließen">${ic('x')}</button>`;
+const box = (title, body) => `<div class="box glass" data-in style="width:min(100%,31rem)" role="dialog" aria-label="${title}"><div class="top"><h1>${title}</h1>${CLOSE}</div>${body}</div>`;
+function askReset() {
+  openModal(box('Alles auf 0 setzen?', `<p class="say">Die Statistik und die Historie von allen Spielern werden gelöscht${sync.connected(S) ? ', auch auf deinen anderen Geräten' : ''}. ${S.current ? 'Das angefangene Spiel ebenso. ' : ''}Deine Spieler bleiben. Das lässt sich nicht rückgängig machen.</p>
+    <div class="pair"><button class="pill fill" data-do="close">Abbrechen</button><button class="pill danger" data-do="reset-yes">Auf 0 setzen</button></div>`));
+}
+
+let link = null; // offenes Fenster zum Abgleich: { step, error, wait }
+let online = true;
+function openSync() { link = { step: '', error: '', wait: false }; drawSync(true); doSync(); }
+function drawSync(first) {
+  const { step, error, wait } = link, on = sync.connected(S), off = wait ? 'disabled' : '';
+  const when = S.sync?.at ? new Date(S.sync.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+  const html = on && step === 'leave' ? box('Gerät trennen?', `<p class="say">Auf diesem Gerät kommen dann keine neuen Ergebnisse mehr an. Zum erneuten Verbinden brauchst du den Code. Er steht auf deinem anderen Gerät.</p>
+      <div class="pair"><button class="pill fill" data-do="sync-step" data-v="">Abbrechen</button><button class="pill danger" data-do="sync-leave">Trennen</button></div>`)
+    : on && step === 'code' ? box('Dein Code', `<p class="code">${S.sync.code}</p><p class="say">Gib ihn auf dem anderen Gerät ein: Statistik öffnen, auf die drei Punkte tippen, dann auf „Abgleich“. Zeig den Code niemandem.</p>
+      <div class="pair"><button class="pill fill" data-do="sync-copy">Kopieren</button><button class="pill solid" data-do="sync-step" data-v="">Fertig</button></div>`)
+    : on ? box('Abgleich ist an', `<p class="say">${online ? `Deine Geräte teilen sich Spieler, Statistik und Historie. ${when ? `Zuletzt abgeglichen um ${when} Uhr.` : ''}` : 'Gerade keine Verbindung. Die App versucht es von selbst wieder.'}</p>
+      <div class="pair"><button class="pill fill" data-do="sync-step" data-v="leave">Gerät trennen</button><button class="pill solid" data-do="sync-step" data-v="code">Code anzeigen</button></div>`)
+    : box('Abgleich', `<p class="say">Ergebnisse von iPhone und iPad zusammenzählen. Alles wird verschlüsselt übertragen.</p>
+      <form class="row" style="margin-top:1rem" data-form-do="join"><input class="field grow" name="n" maxlength="40" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Code vom anderen Gerät" aria-label="Code vom anderen Gerät" aria-describedby="se" ${off}><button class="pill solid" ${off}>Verbinden</button></form>
+      <p class="err" id="se" aria-live="polite" style="margin-bottom:.6rem">${error}</p><button class="pill fill" style="width:100%" data-do="sync-new" ${off}>${wait ? 'Einen Moment …' : 'Noch kein Code? Hier erstellen'}</button>`);
+  if (first) openModal(html); else modal.innerHTML = html;
+}
+const PROBLEM = { netz: 'Keine Verbindung. Bitte versuch es gleich noch einmal.', code: 'Dieser Code passt nicht. Bitte prüf ihn noch einmal.',
+  belegt: 'Es gibt schon einen Code. Du findest ihn auf deinem ersten Gerät.' };
+async function connect(how, next) {
+  const mine = link;
+  link.wait = true; link.error = ''; drawSync();
+  const problem = await how().catch(() => 'netz');
+  save();
+  if (!problem) doSync();
+  if (link !== mine || !$('.box', modal)) return;
+  link = { step: problem ? '' : next, error: PROBLEM[problem] || '', wait: false }; drawSync();
+}
+// Laeuft beim Oeffnen, nach jeder Aenderung und alle 20 Sekunden. Im Spiel nie, damit nichts stockt.
+function doSync() {
+  let old = JSON.stringify([S.names, all()]);
+  sync.run(S, ok => {
+    online = ok; save();
+    const fresh = JSON.stringify([S.names, all()]), changed = fresh !== old;
+    old = fresh;
+    if (modal.classList.contains('on')) { stale ||= changed; if (link && !link.wait && !link.step && sync.connected(S)) drawSync(); }
+    else if (changed && now === tab) openTab(tab);
+  }, live);
 }
 
 // ---------- Alle Tipps auf Knoepfe ----------
 const actions = {
-  tab: v => openTab(v),
+  tab: v => { openTab(v); if ((v === 'stats' || v === 'best') && Date.now() - (S.sync?.at || 0) > 2000) doSync(); },
+  data: () => openModal(box('Deine Daten', `<div class="list inset">${sync.available() ? `<button class="li" data-do="sync"><span>Abgleich</span><span class="row soft">${sync.connected(S) ? 'An' : 'Aus'}${ic('right')}</span></button>` : ''}
+    <button class="li" data-do="reset"><span>Statistik zurücksetzen</span><span class="soft">${ic('right')}</span></button></div>`)),
+  reset: () => askReset(),
+  'reset-yes': () => { store.reset(S); save(); closeModal(); openTab(tab); doSync(); },
+  sync: () => openSync(),
+  'sync-step': v => { link.step = v; drawSync(); },
+  'sync-new': () => connect(() => sync.create(S, save), 'code'),
+  'sync-copy': (v, b) => navigator.clipboard.writeText(S.sync.code).then(() => { b.textContent = 'Kopiert'; }, () => { b.textContent = 'Geht hier nicht'; }),
+  'sync-leave': () => { sync.leave(S); save(); link.step = ''; drawSync(); },
   setup: () => setup(),
   start: () => startGame({ ...structuredClone(S.config), start: 0 }),
   resume: () => play(),
   mode: v => { draft.mode = v; drawSetup(); },
   legs: v => { draft.legs = Math.min(9, Math.max(1, draft.legs + Number(v))); drawSetup(); },
   dout: () => { draft.doubleOut = !draft.doubleOut; drawSetup(); },
-  voice: v => { S.voice = v; sample(); },
-  caller: v => { S.caller = v; sample(); },
+  voice: v => { S.voice = v; trySound(); },
+  caller: v => { S.caller = v; trySound(); },
   view: v => { S.view = v; save(); drawViews(); },
   players: () => openPlayers(draft.players, true, l => { draft.players = l; drawSetup(); }),
   'setup-start': () => { if (!draft.players.length) return actions.players(); S.config = structuredClone(draft); startGame({ ...draft, start: 0 }); },
@@ -383,13 +462,13 @@ const actions = {
   'p-del': v => {
     if (S.names.length === 1) return drawPlayers(false, 'Mindestens ein Spieler muss bleiben.');
     if (pick.ask !== v) { pick.ask = v; return drawPlayers(); }
-    store.removePlayer(S, v); pick.list = pick.list.filter(p => p.bot || p.name !== v); pick.ask = null; save(); drawPlayers();
+    store.removePlayer(S, v); pick.list = pick.list.filter(p => p.bot || p.name !== v); pick.ask = null; save(); drawPlayers(); doSync();
   },
   'p-done': () => {
     if (!pick.list.some(p => !p.bot)) return drawPlayers(false, 'Wähle mindestens einen Spieler aus.');
     const { done, list } = pick; closeModal(); done(list);
   },
-  leave: () => { closeModal(); openTab('home'); },
+  leave: () => { closeModal(); openTab('home'); doSync(); },
   key: (v, b) => {
     if (!canThrow()) return;
     const s = Number(v), m = mult;
@@ -419,7 +498,7 @@ const actions = {
   }),
   who: v => { who = v; stats(); },
   'b-info': (m, b) => {
-    const n = b.dataset.n, r = S.best[n][m], [y, mo, d] = r.date.split('-').map(Number);
+    const n = b.dataset.n, r = all().best[n][m], [y, mo, d] = r.date.split('-').map(Number);
     const day = new Date(y, mo - 1, d).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
     openModal(`<div class="box glass" data-in style="width:min(100%,24rem)" role="dialog" aria-label="Bestes Spiel"><div class="top"><h1 class="cut">${esc(n)}</h1><button class="round fill" data-do="close" aria-label="Schließen">${ic('x')}</button></div><div class="soft" style="margin-top:.6rem">${MODES[m]}</div><div style="font-size:3.4rem;font-weight:600;letter-spacing:-.04em">${bestText(m, r.value)}</div>${isX01(m) ? `<div style="font-size:1.15rem;font-weight:500">Schnitt ${num(Number(m) / r.value * 3)}</div>` : ''}<div class="soft" style="margin-top:.4rem">${day}${r.vs.length ? ', gegen ' + esc(joinNames(r.vs)) : ''}</div></div>`);
   },
@@ -432,18 +511,30 @@ document.addEventListener('click', e => {
 for (const t of ['pointerup', 'touchend']) document.addEventListener(t, resumeVoice); // holt den Ton zurueck, falls das Geraet ihn angehalten hat
 document.addEventListener('submit', e => {
   e.preventDefault();
-  const f = e.target, input = f.elements.n, [n, error] = checkName(input.value);
+  const f = e.target, input = f.elements.n;
+  if (f.dataset.formDo === 'join') {
+    const code = sync.readCode(input.value);
+    input.blur();
+    if (code) connect(() => sync.join(S, code), ''); else $('#se').textContent = 'Ein Code hat 20 Zeichen. Da fehlt noch etwas.';
+    return;
+  }
+  const [n, error] = checkName(input.value);
   if (f.dataset.formDo === 'welcome') {
     if (error) { $('#e').textContent = error; return input.focus(); }
-    S.names.push(n); S.config = defaultConfig(n); save(); input.blur(); home();
+    store.addPlayer(S, n); S.config = defaultConfig(n); save(); input.blur(); home();
   } else {
     if (error) { $('#pe').textContent = error; return; }
-    S.names.push(n); save();
+    store.addPlayer(S, n); save(); doSync();
     if (pick.list.length < MAX) { pick.list.push({ name: n }); drawPlayers(); } else drawPlayers(false, `${n} ist gespeichert. Es können höchstens ${MAX} mitspielen.`);
   }
 });
 document.addEventListener('input', e => { const x = e.target.closest('form')?.parentElement.querySelector('.err'); if (x) x.textContent = ''; });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && now === 'play') navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {}); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return stopSample();
+  if (now === 'play') navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {}); else doSync();
+});
+addEventListener('online', () => { if (now !== 'play') doSync(); });
+setInterval(() => { if (!document.hidden && now !== 'play') doSync(); }, 20000);
 document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('gesturestart', e => e.preventDefault());
 
@@ -460,3 +551,4 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   }).catch(() => {});
 }
 home();
+doSync();

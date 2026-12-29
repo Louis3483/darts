@@ -78,9 +78,9 @@ async function clip(n) {
   const at = new Uint32Array(data, 0, 184), a = at[n], b = at[n + 1];
   return b > a ? ctx.decodeAudioData(data.slice(a, b)) : null;
 }
-function start(buffer, delay = 0) {
+function start(buffer, delay = 0, to = out) {
   const s = ctx.createBufferSource();
-  s.buffer = buffer; s.connect(out); s.start(ctx.currentTime + delay);
+  s.buffer = buffer; s.connect(to); s.start(ctx.currentTime + delay);
 }
 // Laeuft noch eine Ansage, wartet die neue, bis sie fertig ist. Es wird nie mitten im Wort abgebrochen.
 function next() {
@@ -112,13 +112,38 @@ export function wakeVoice() {
 // Nach einem Anruf oder dem Sperren haelt das Geraet den Ton an. Der naechste Tipp holt ihn zurueck.
 export function resumeVoice() { if (lang && ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); }
 // cheer: 0 ohne, 1 Applaus, 2 grosser Jubel (nur bei der Turnier-Stimme)
+async function load(n, cheer) {
+  wakeVoice();
+  const clips = await Promise.all([clip(n), cheer && caller === 'turnier' ? clip(180 + cheer) : null]);
+  if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 500))]);
+  return clips[0] && ctx.state === 'running' ? clips : []; // lieber still als viel zu spaet
+}
+// Hoerprobe in den Einstellungen: laeuft neben der Ansage im Spiel und laesst sich jederzeit anhalten
+let demo = null;
+export function stopSample() {
+  const g = demo?.gain;
+  demo = null; // eine Hoerprobe, die noch geladen wird, verfaellt damit auch
+  if (!g) return;
+  g.gain.setTargetAtTime(0, ctx.currentTime, .012); // in einem Wimpernschlag leise, damit es nicht knackt
+  setTimeout(() => g.disconnect(), 120);
+}
+export async function sample(n, cheer = 0) {
+  stopSample();
+  if (!lang) return;
+  const mine = demo = { gain: null };
+  try {
+    const [voice, crowd] = await load(n, cheer);
+    if (!voice || demo !== mine) return;
+    mine.gain = ctx.createGain(); mine.gain.connect(out);
+    start(voice, 0, mine.gain);
+    if (crowd) start(crowd, Math.max(.3, voice.duration - 1.5), mine.gain);
+  } catch { /* ohne Ton geht alles normal weiter */ }
+}
 export async function speak(n, cheer = 0) {
   if (!lang) return;
-  wakeVoice();
   try {
-    const [voice, crowd] = await Promise.all([clip(n), cheer && caller === 'turnier' ? clip(180 + cheer) : null]);
-    if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 500))]);
-    if (!voice || ctx.state !== 'running') return; // lieber still als viel zu spaet
+    const [voice, crowd] = await load(n, cheer);
+    if (!voice) return;
     const idle = !waiting;
     waiting = { voice, crowd };
     if (idle) next();

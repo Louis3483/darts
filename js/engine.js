@@ -191,12 +191,15 @@ export function checkout(rest, darts = 3, doubleOut = true) {
 
 // ---------- Computer-Gegner ----------
 
-// Streuung in Millimetern: je kleiner, desto besser trifft der Computer.
+// spread: Streuung in Millimetern, je kleiner, desto besser trifft der Computer.
+// avg: gemessener Schnitt mit drei Pfeilen, wird beim Auswaehlen angezeigt (tests/index.html prueft ihn).
 export const BOTS = {
-  leicht: { name: 'Leicht', spread: 41 },
-  mittel: { name: 'Mittel', spread: 22 },
-  schwer: { name: 'Schwer', spread: 15 },
-  profi: { name: 'Profi', spread: 9 },
+  beginner: { name: 'Beginner', spread: 46, avg: 18 },
+  leicht: { name: 'Leicht', spread: 30, avg: 28 },
+  mittel: { name: 'Mittel', spread: 22, avg: 38 },
+  schwer: { name: 'Schwer', spread: 15, avg: 52 },
+  experte: { name: 'Experte', spread: 11.5, avg: 67 },
+  profi: { name: 'Profi', spread: 8.5, avg: 85 },
 };
 
 export function botAim(rest, dartsLeft, doubleOut) {
