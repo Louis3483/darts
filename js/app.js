@@ -162,8 +162,11 @@ function checkName(raw) {
 
 // ---------- Spiel ----------
 let mult = 1, hold = null, timers = [], shown = null, wake = null;
+let pending = null, asked = 0; // Aufnahme eines Menschen, die noch bestaetigt werden muss, und seit wann das Fenster offen ist
+const CONFIRM = 3; // Sekunden, dann geht es von selbst weiter
 const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
-function stopPlay() { timers.forEach(clearTimeout); timers = []; hold = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
+const stopTimers = () => { timers.forEach(clearTimeout); timers = []; };
+function stopPlay() { stopTimers(); if (pending) { pending = null; closeModal(); } hold = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
 
 function startGame(config) {
   commit(); // ein fertiges, noch nicht gespeichertes Spiel zaehlt trotzdem
@@ -182,7 +185,7 @@ function play() {
     <div class="bwrap" data-in>${boardHTML()}</div>
     <div class="keys" data-in>${[...Array(20).keys()].map(i => `<button data-do="key" data-v="${i + 1}">${i + 1}</button>`).join('')}<button class="bull" data-do="key" data-v="25">Bull</button></div>
     <div class="seg segb" data-in>${['Single', 'Double', 'Triple'].map((t, i) => `<button data-do="mult" data-v="${i + 1}" aria-pressed="${i === 0}">${t}</button>`).join('')}</div>
-    <div class="acts" data-in><button data-do="miss">Daneben</button><button data-do="undo">Zurück</button></div>
+    <div class="acts" data-in><button class="miss" data-do="miss">Daneben</button><button data-do="undo">Zurück</button></div>
     <div class="loupe" aria-hidden="true"><div class="lens"></div><span></span></div></div>`);
   document.body.dataset.view = S.view;
   mult = 1;
@@ -196,7 +199,7 @@ function play() {
 const state = () => replay(S.current.config, S.current.throws);
 const isBot = (g, i) => !!S.current.config.players[i].bot;
 function canThrow() {
-  if (now !== 'play' || !S.current) return false;
+  if (now !== 'play' || !S.current || pending) return false;
   const g = state();
   return !g.over && !isBot(g, g.cur);
 }
@@ -204,18 +207,42 @@ function canThrow() {
 function addThrow(d) {
   S.current.throws.push(d);
   save();
-  timers.forEach(clearTimeout); timers = [];
+  stopTimers();
   const g = state();
   const ended = g.visit.length === 0;
   hold = ended ? g.lastVisit : null;
   drawPlay(g);
   pop($$('.slot')[(ended ? g.lastVisit.darts.length : g.visit.length) - 1]);
   if (!ended) { if (isBot(g, g.cur)) nextTurn(g); return; }
+  if (g.lastVisit.bust) shake($('.me'));
+  if (isBot(g, g.lastVisit.player)) return endTurn(g, 1050);
+  pending = g; later(askTurn, 260); // kurz warten, damit man den letzten Pfeil noch landen sieht
+}
 
+// Zwischenfenster nach der Aufnahme eines Menschen: pruefen, dann "Fertig" oder "Zurueck". Ohne Tipp geht es nach drei Sekunden weiter.
+function askTurn() {
+  const g = pending, v = g.lastVisit, x01 = isX01(g.mode), n = x01 ? v.points : v.hits;
+  const sum = v.bust ? '<div class="sum bad">Überworfen</div>' : `<div class="sum">${n}<small>${x01 ? (n === 1 ? 'Punkt' : 'Punkte') : 'Treffer'}</small></div>`;
+  openModal(`<div class="box glass turn" data-in role="dialog" aria-label="Aufnahme prüfen"><div class="row"><div class="grow"><div class="soft cut">${esc(g.players[v.player].name)}${x01 && g.legWon !== null ? ', Leg gewonnen' : ''}</div>${sum}</div>
+    <div class="count" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21.5"/><circle class="left" cx="24" cy="24" r="21.5" pathLength="100" style="animation-duration:${CONFIRM}s"/></svg><b>${CONFIRM}</b></div></div>
+    <div class="darts">${v.darts.map(d => `<span class="${d.m ? '' : 'no'}">${label(d)}</span>`).join('')}</div>
+    <div class="pair"><button class="pill fill" data-do="undo">Zurück</button><button class="pill solid" data-do="turn-ok">Fertig</button></div></div>`);
+  asked = performance.now();
+  for (let s = 1; s < CONFIRM; s++) later(() => { $('.count b', modal).textContent = CONFIRM - s; }, s * 1000);
+  later(turnOk, CONFIRM * 1000);
+}
+function turnOk() {
+  const g = pending;
+  if (!g) return;
+  pending = null; stopTimers(); closeModal();
+  endTurn(g, 0);
+}
+
+// Aufnahme steht fest: ansagen, feiern, weiter zum Naechsten
+function endTurn(g, wait) {
   const v = g.lastVisit, x01 = isX01(g.mode);
   const big = g.over || g.legWon !== null || (x01 && v.points === 180);
   speak(x01 ? v.points : v.hits, big ? 2 : x01 && v.points >= 100 ? 1 : 0); // immer nur die Zahl: Punkte der Aufnahme, im Training die Treffer
-  let wait = 1050;
   if (g.over) {
     const names = joinNames(g.winners.map(i => g.players[i].name));
     burst(g.players.length === 1 ? 'Geschafft' : g.winners.length > 1 ? 'Unentschieden' : `${names} gewinnt`, 1900); wait = 1900;
@@ -223,7 +250,6 @@ function addThrow(d) {
     return;
   }
   if (g.legWon !== null) { burst(`Leg für ${g.players[g.legWon].name}`, 1600); wait = 1600; }
-  else if (x01 && v.bust) shake($('.me'));
   else if (x01 && v.points === 180) { burst('180', 1700); wait = 1700; }
   later(() => { hold = null; const n = state(); drawPlay(n); nextTurn(n); }, wait);
 }
@@ -479,11 +505,12 @@ const actions = {
   },
   mult: v => { if (canThrow()) setMult(Number(v) === mult ? 1 : Number(v)); },
   miss: () => { mult = 1; humanThrow({ s: 0, m: 0 }); },
+  'turn-ok': () => turnOk(),
   undo: () => {
     const before = S.current.throws.length;
     S.current.throws = undo(S.current.config, S.current.throws);
     if (S.current.throws.length === before) return;
-    save(); timers.forEach(clearTimeout); timers = []; hold = null; mult = 1;
+    save(); stopTimers(); if (pending) { pending = null; closeModal(); } hold = null; mult = 1;
     const g = state(); drawPlay(g); nextTurn(g);
   },
   'res-undo': () => { S.current.throws = undo(S.current.config, S.current.throws); save(); play(); },
@@ -504,6 +531,7 @@ const actions = {
   },
 };
 document.addEventListener('click', e => {
+  if (pending && modal.contains(e.target) && (e.target === modal || performance.now() - asked < 350)) return; // ein doppelter Tipp auf den letzten Pfeil darf hier nichts ausloesen
   if (e.target === modal) { if (!pick || !$('.chips', modal)) closeModal(); return; }
   const b = e.target.closest('[data-do]');
   if (b && !b.disabled) actions[b.dataset.do]?.(b.dataset.v, b);
