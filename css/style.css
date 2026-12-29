@@ -17,6 +17,11 @@ button:active { transform: scale(.95); }
 :focus-visible { outline: .18rem solid #fff; outline-offset: .15rem; }
 svg.i { display: block; width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 
+/* Ganz oben auf dem iPad liegt immer die Leiste mit Uhrzeit und Akku, und iPadOS zeichnet alles darunter unscharf.
+   Darum ist dieser Streifen schwarz wie der Rand des Geraets, und die App beginnt erst darunter. */
+#edge { position: fixed; top: 0; left: 0; right: 0; height: var(--st); background: #000; z-index: 15; }
+#edge::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: calc(var(--st) * .6); background: linear-gradient(#000, transparent); pointer-events: none; z-index: -1; }
+
 /* Hintergrund: scharf auf der Startseite, weich dahinter ueberall sonst */
 #bg, #bg div { position: absolute; inset: 0; }
 #bg div { background: #000 center/cover no-repeat; transition: opacity .6s ease, transform .9s var(--ease); }
@@ -38,7 +43,7 @@ body:not([data-scene=home]) #bg .photo { transform: scale(1.06); }
 h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -.02em; }
 .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#screen { position: absolute; inset: 0; padding: max(1.1rem, var(--st)) max(1.6rem, var(--sr)) max(1.1rem, var(--sb)) max(1.6rem, var(--sl)); }
+#screen { position: absolute; inset: 0; padding: max(1.1rem, calc(var(--st) + .7rem)) max(1.6rem, var(--sr)) max(1.1rem, var(--sb)) max(1.6rem, var(--sl)); }
 body[data-tabs="1"] #screen { padding-bottom: calc(max(1.1rem, var(--sb)) + 4.5rem); }
 .page { height: 100%; display: flex; flex-direction: column; gap: .9rem; max-width: 60rem; margin: 0 auto; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 2.75rem; }
@@ -69,6 +74,7 @@ button.li:active { transform: none; opacity: .7; }
 .seg { position: relative; display: flex; border-radius: 1.4rem; padding: .2rem; background: rgba(0,0,0,.32); }
 .seg button { flex: 1; min-width: 4rem; height: 2.35rem; border-radius: 1.2rem; font-size: 1rem; font-weight: 500; padding: 0 .8rem; }
 .seg.lang button { flex: none; min-width: 0; padding: 0 .85rem; } .seg button:disabled { opacity: .4; cursor: default; transform: none; }
+.seg.six button { min-width: 0; padding: 0 .2rem; }
 [data-form=phone] .list > * { min-height: 2.86rem; }
 .seg button[aria-pressed=true] { background: var(--cream); color: #14100A; }
 .step { display: flex; align-items: center; gap: .3rem; }
@@ -87,10 +93,16 @@ button.li:active { transform: none; opacity: .7; }
 .keysmini { display: grid; grid-template-columns: repeat(4, 1fr); gap: .3rem; } .keysmini i { width: .95rem; height: .95rem; border-radius: .28rem; background: rgba(255,255,255,.6); }
 
 /* Fenster ueber der App */
-#modal { position: absolute; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.45); padding: 1rem max(1rem, var(--sr)) 1rem max(1rem, var(--sl)); }
+#modal { position: absolute; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.45); padding: max(1rem, calc(var(--st) + .5rem)) max(1rem, var(--sr)) 1rem max(1rem, var(--sl)); }
 #modal.on { display: grid; }
 .box, .tablebox { scrollbar-width: none; }
 .box { border-radius: 2rem; padding: 1.2rem 1.4rem 1.4rem; width: min(100%, 38rem); max-height: 100%; overflow: auto; -webkit-backdrop-filter: blur(26px) saturate(1.7) brightness(.42); backdrop-filter: blur(26px) saturate(1.7) brightness(.42); }
+.list.inset { background: rgba(255,255,255,.1); margin-top: 1rem; }
+.say { margin-top: .7rem; font-size: 1.05rem; line-height: 1.45; color: rgba(255,255,255,.88); }
+.pair { display: flex; gap: .6rem; margin-top: 1.3rem; } .pair .pill { flex: 1; height: 3rem; border-radius: 1.5rem; padding: 0 .8rem; }
+.danger { background: #C8372C; color: #fff; }
+.pill:disabled, .field:disabled { opacity: .5; }
+.code { margin-top: 1.1rem; padding: 1rem .4rem; border-radius: 1.2rem; background: rgba(0,0,0,.4); text-align: center; font-size: 1.55rem; font-weight: 600; letter-spacing: .04em; white-space: nowrap; -webkit-user-select: text; user-select: text; }
 .chips { display: flex; flex-wrap: wrap; gap: .55rem; margin: 1rem 0; }
 .chip { height: 2.75rem; border-radius: 1.4rem; padding: 0 1.1rem; background: rgba(255,255,255,.17); font-size: 1.05rem; font-weight: 500; display: flex; align-items: center; gap: .5rem; max-width: 100%; }
 .chip[aria-pressed=true] { background: var(--cream); color: #14100A; }
@@ -156,12 +168,12 @@ button.li:active { transform: none; opacity: .7; }
 [data-form=phone][data-view=board] .oth.one b { font-size: 1.5rem; }
 
 /* iPad mit Dartscheibe: Die Scheibe nimmt fast die ganze Hoehe ein. Wer dran ist, hat die breite Seite, die andere wird schmal. */
-[data-form=tablet][data-view=board] { --big: 9.8rem; --small: 5.4rem;
-  --b: min(calc(100vw - 16.4rem - 2 * max(.9rem, var(--sl), var(--sr))), calc(100vh - 1.6rem)); }
-[data-form=tablet][data-view=board] #screen { padding: .8rem max(.9rem, var(--sr)) .8rem max(.9rem, var(--sl)); }
-[data-form=tablet][data-view=board] .playg { grid-template: "ctl board ." auto "me board oth" minmax(0, 1fr) "slots board oth" auto "acts board oth" auto / var(--big) 1fr var(--small); gap: .9rem .5rem; padding: max(0rem, var(--st) - .8rem) 0 max(0rem, var(--sb) - .8rem); transition: grid-template-columns .55s var(--ease); }
+[data-form=tablet][data-view=board] { --big: 9.8rem; --small: 5.4rem; --top: max(.8rem, calc(var(--st) + .5rem));
+  --b: min(calc(100vw - 16.4rem - 2 * max(.9rem, var(--sl), var(--sr))), calc(100vh - .8rem - var(--top))); }
+[data-form=tablet][data-view=board] #screen { padding: var(--top) max(.9rem, var(--sr)) .8rem max(.9rem, var(--sl)); }
+[data-form=tablet][data-view=board] .playg { grid-template: "ctl board ." auto "me board oth" minmax(0, 1fr) "slots board oth" auto "acts board oth" auto / var(--big) 1fr var(--small); gap: .9rem .5rem; padding: 0 0 max(0rem, var(--sb) - .8rem); transition: grid-template-columns .55s var(--ease); }
 [data-form=tablet][data-view=board] .playg.flip { grid-template: "ctl board ." auto "oth board me" minmax(0, 1fr) "oth board slots" auto "oth board acts" auto / var(--small) 1fr var(--big); }
-[data-form=tablet][data-view=board] .bwrap { grid-row: 1 / -1; margin: calc(-1 * max(0rem, var(--st) - .8rem)) -2rem calc(-1 * max(0rem, var(--sb) - .8rem)); pointer-events: none; }
+[data-form=tablet][data-view=board] .bwrap { grid-row: 1 / -1; margin: 0 -2rem calc(-1 * max(0rem, var(--sb) - .8rem)); pointer-events: none; }
 [data-form=tablet][data-view=board] .dboard { pointer-events: auto; }
 [data-form=tablet][data-view=board] .side { display: contents; }
 [data-form=tablet][data-view=board] .panel { display: none; }
@@ -190,7 +202,8 @@ td.p { color: var(--good); font-weight: 600; } td.m { color: var(--bad); font-we
 .names button[aria-pressed=true] { background: rgba(255,255,255,.24); }
 .stat { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2rem; align-items: center; }
 .left { min-width: 0; display: flex; flex-direction: column; gap: .8rem; }
-[data-form=tablet] .stat .left > .top { flex-wrap: wrap; }
+[data-form=tablet] .stat .left > .top { flex-wrap: wrap; } [data-form=tablet] .left > .top h1:has(~ .names) { flex: 1 0 calc(100% - 4rem); } [data-form=tablet] .left > .top .names { order: 1; }
+[data-form=phone] .stat .left > .top { gap: .6rem; } .stat .top .names { min-width: 0; flex: 0 1 auto; } .stat .top .round { margin-left: auto; }
 .nums { display: flex; justify-content: space-between; align-items: flex-end; padding: 0 .6rem; }
 .nums .a { font-size: 4.9rem; font-weight: 600; letter-spacing: -.05em; line-height: 1.05; } .nums .b { font-size: 2.7rem; font-weight: 600; letter-spacing: -.03em; line-height: 1.15; }
 .quota { display: flex; border-radius: 1.6rem; padding: .8rem .3rem; margin-top: .8rem; text-align: center; }
