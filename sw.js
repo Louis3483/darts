@@ -1,6 +1,6 @@
 // Speichert die App auf dem Geraet, damit sie ohne Internet startet.
 // WICHTIG: Bei jeder Aenderung an der App die Nummer erhoehen, sonst sehen Nutzer die alte Fassung.
-const VERSION = 'darts-5';
+const VERSION = 'darts-6';
 const TON = 'darts-ton-1'; // Ansagen, gefuellt von app.js. Nummer nur aendern (auch dort), wenn sich die Aufnahmen aendern.
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/engine.js', 'js/store.js', 'js/board.js', 'js/fx.js', 'js/sync.js',
