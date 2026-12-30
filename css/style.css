@@ -206,6 +206,25 @@ button.li:active { transform: none; opacity: .7; }
 [data-form=tablet][data-view=board] .flip .me { text-align: right; transform-origin: 100% 0; } [data-form=tablet][data-view=board] .flip .oth { text-align: left; transform-origin: 0 0; }
 .playg .acts button.miss { background: #C8372C; font-weight: 600; } .playg.locked .acts .miss { opacity: .45; }
 
+/* Kamera: Bild gerade gezogen in der Dartscheibe, und die Seite zum Einpassen */
+/* Nur durchsichtig, nie display: none oder visibility: hidden. Versteckte Videos startet iOS nicht. */
+.cam { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; isolation: isolate; opacity: 0; background: #0b0b0b; transition: opacity .4s; } .live > .cam { opacity: 1; }
+.cam video, .frame video { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; pointer-events: none; }
+.lens { overflow: hidden; } .lens canvas { display: none; width: 100%; height: 100%; border-radius: 50%; } .lens.live canvas, .fit .lens canvas { display: block; }
+.fit { position: absolute; inset: 0; background: #0b0b0b; }
+.frame { --ar: 1.7778; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: min(100dvh, calc(100vw / var(--ar))); aspect-ratio: var(--ar); overflow: hidden; touch-action: none; }
+.frame svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: #7FE3FF; stroke-width: 1.2; pointer-events: none; } .frame path { vector-effect: non-scaling-stroke; } .frame .under { stroke: rgba(0,0,0,.55); stroke-width: 3; }
+.frame i { position: absolute; width: 2.4rem; height: 2.4rem; margin: -1.2rem; border-radius: 50%; border: .16rem solid #fff; box-shadow: 0 0 .5rem rgba(0,0,0,.7); font-style: normal; pointer-events: none; }
+.frame i::after { content: ""; position: absolute; left: 50%; top: 50%; width: .3rem; height: .3rem; margin: -.15rem; border-radius: 50%; background: #fff; }
+.frame b { position: absolute; left: 50%; top: 50%; padding: .1rem .5rem; border-radius: .8rem; background: #fff; color: #000; font-size: .9rem; font-weight: 600; transform: translate(-50%, -50%) translate(var(--dx, 0), var(--dy, 0)); }
+.frame i:nth-of-type(1) { --dy: 2.1rem; } .frame i:nth-of-type(2) { --dx: -2.3rem; } .frame i:nth-of-type(3) { --dy: -2.1rem; } .frame i:nth-of-type(4) { --dx: 2.3rem; }
+.fit > .round { position: absolute; left: max(1rem, var(--sl)); top: 1rem; }
+.hint { position: absolute; left: max(1rem, var(--sl)); bottom: max(1rem, var(--sb)); width: 10.6rem; padding: .8rem .95rem; border-radius: 1.3rem; font-size: .92rem; line-height: 1.35; }
+.fitr { position: absolute; right: max(1rem, var(--sr)); top: 1rem; bottom: max(1rem, var(--sb)); display: flex; flex-direction: column; align-items: flex-end; gap: .6rem; pointer-events: none; } .fitr button { pointer-events: auto; }
+#shots { display: flex; flex-direction: column; align-items: flex-end; gap: .6rem; } #shots .pill { font-size: .95rem; padding: 0 1.1rem; }
+.fit .wait { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; } .wait > * { pointer-events: auto; } .wait .empty .pair { margin-top: 0; }
+.fit:not(.on) .frame { opacity: 0; } .fit:not(.on) :is(.hint, .fitr), .fit.on .wait { visibility: hidden; }
+
 /* Fenster nach dem dritten Pfeil */
 .turn { width: min(100%, 27rem); }
 .turn .sum { font-size: 4rem; font-weight: 600; letter-spacing: -.045em; line-height: 1.05; white-space: nowrap; } .turn .sum small { font-size: 1.2rem; font-weight: 500; letter-spacing: 0; margin-left: .5rem; }
