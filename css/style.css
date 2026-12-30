@@ -234,7 +234,8 @@ button.li:active { transform: none; opacity: .7; }
 .count .left { stroke: var(--cream); stroke-dasharray: 100; animation: count linear forwards; }
 @keyframes count { to { stroke-dashoffset: 100; } }
 .darts { display: flex; gap: .5rem; margin-top: .9rem; }
-.darts span { flex: 1; min-width: 0; height: 2.2rem; border-radius: .8rem; background: rgba(0,0,0,.36); display: grid; place-items: center; font-weight: 500; white-space: nowrap; } .darts .no { color: var(--bad); }
+.darts + .soft { margin-top: .5rem; text-align: center; font-size: .92rem; }
+.darts button { flex: 1; min-width: 0; height: 2.2rem; border-radius: .8rem; background: rgba(0,0,0,.36); display: grid; place-items: center; font-weight: 500; white-space: nowrap; } .darts .no { color: var(--bad); }
 .turn .pair { margin-top: 1rem; } .turn .pair .pill { height: 3.6rem; border-radius: 1.8rem; font-size: 1.15rem; }
 
 /* Tabellen, Statistik */
