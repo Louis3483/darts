@@ -10,7 +10,7 @@ const WEEK = 7 * 24 * 3600 * 1000;
 
 export function empty() {
   return { names: [], config: null, view: 'pad', voice: 'de', caller: 'ruhig', stats: {}, best: {}, current: null,
-    zero: 0, people: {}, fresh: [], others: {}, sync: null };
+    zero: 0, people: {}, fresh: [], others: {}, sync: null, cam: null };
 }
 
 export function load() {

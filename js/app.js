@@ -1,7 +1,8 @@
 // Bildschirme und Bedienung
 import { replay, undo, checkout, average, label, isX01, value, botThrow, BOTS } from './engine.js';
 import * as store from './store.js';
-import { boardHTML, drawMarks, attachBoard, heatHTML } from './board.js';
+import { boardHTML, drawMarks, attachBoard, heatHTML, EDGE } from './board.js';
+import * as camera from './camera.js';
 import { enter, pop, slide, grow, shake, countTo, burst, speak, sample, stopSample, setVoice, wakeVoice, resumeVoice } from './fx.js';
 import * as sync from './sync.js';
 
@@ -23,6 +24,8 @@ const ICONS = {
   tune: '<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>', right: '<path d="M9.5 6l6 6-6 6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   more: '<g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></g>',
+  cam: '<path d="M3 9a2.4 2.4 0 0 1 2.4-2.4h2L9 4.4h6l1.6 2.2h2A2.4 2.4 0 0 1 21 9v7.6a2.4 2.4 0 0 1-2.4 2.4H5.4A2.4 2.4 0 0 1 3 16.6z"/><circle cx="12" cy="12.7" r="3.5"/>',
+  turn: '<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5L19.5 9M19.5 4v5h-5"/>',
 };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const num = (n, d = 1) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -42,11 +45,12 @@ function form() {
   const root = document.documentElement, none = !parseFloat(getComputedStyle(root).getPropertyValue('--bar'));
   if (!phone && none && navigator.standalone && innerHeight >= Math.min(window.screen.width, window.screen.height)) root.style.setProperty('--bar', '24px');
 }
-addEventListener('resize', form); form();
+addEventListener('resize', () => { form(); if (now === 'fit') redraw?.(); }); form();
 
 function show(name, html, { scene = 'blur', withTabs = false, dir = 0 } = {}) {
   now = name;
   stopPlay(); stopSample();
+  if (['play', 'fit', 'result'].includes(name)) camera.close(); else camera.stop();
   document.body.dataset.scene = scene;
   document.body.dataset.tabs = withTabs ? '1' : '0';
   if (name !== 'play') delete document.body.dataset.view;
@@ -132,7 +136,7 @@ function drawViews() {
     board: '<span class="disc" style="width:5.6rem;height:5.6rem"></span>',
     cam: '<span class="disc" style="width:3.8rem;height:3.8rem"></span><svg viewBox="0 0 80 80" style="position:absolute;width:5.6rem;height:5.6rem" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M2 16V8a6 6 0 0 1 6-6h8M64 2h8a6 6 0 0 1 6 6v8M78 64v8a6 6 0 0 1-6 6h-8M16 78H8a6 6 0 0 1-6-6v-8"/></svg>',
   };
-  $('#views').innerHTML = (phone ? ['cam', 'board', 'pad'] : ['board', 'pad']).map(v => `<button data-do="view" data-v="${v}" aria-pressed="${S.view === v}" ${v === 'cam' ? 'disabled' : ''}><span class="pic" style="display:grid">${pic[v]}</span>${VIEWS[v]}<small>${v === 'cam' ? 'kommt später' : ''}</small></button>`).join('');
+  $('#views').innerHTML = (phone ? ['cam', 'board', 'pad'] : ['board', 'pad']).map(v => `<button data-do="view" data-v="${v}" aria-pressed="${S.view === v}"><span class="pic" style="display:grid">${pic[v]}</span>${VIEWS[v]}</button>`).join('');
 }
 
 // ---------- Spieler waehlen ----------
@@ -176,26 +180,74 @@ function startGame(config) {
 function play() {
   if (!S.current) return openTab('home');
   setVoice(S.voice, S.caller); wakeVoice();
-  if (S.view === 'cam') S.view = 'pad';
-  document.body.dataset.view = S.view;
+  if (S.view === 'cam' && !isPhone()) S.view = 'pad';
+  const cam = S.view === 'cam', view = cam ? 'board' : S.view; // Die Kamera nutzt die Ansicht mit der Dartscheibe, nur mit echtem Bild
+  if (cam && !fitted) return fit();
+  document.body.dataset.view = view;
   show('play', `<div class="playg"><div class="panel glass" data-in></div>
-    <div class="ctl" data-in><button class="round fill" data-do="leave" aria-label="Zur Startseite">${ic('x')}</button></div>
+    <div class="ctl" data-in><button class="round fill" data-do="leave" aria-label="Zur Startseite">${ic('x')}</button>${cam ? `<button class="round fill" data-do="fit" aria-label="Kamera einrichten">${ic('cam')}</button><span class="soft" id="cs"></span>` : ''}</div>
     <div class="side" data-in><div class="me"><div class="nm"><span class="cut" id="nm"></span><small id="sm"></small></div><div class="pts" id="pts"></div><div class="tip" id="tip"></div></div><div class="oth" id="oth"></div></div>
     <div class="slots" id="slots" data-in></div>
     <div class="bwrap" data-in>${boardHTML()}</div>
     <div class="keys" data-in>${[...Array(20).keys()].map(i => `<button data-do="key" data-v="${i + 1}">${i + 1}</button>`).join('')}<button class="bull" data-do="key" data-v="25">Bull</button></div>
     <div class="seg segb" data-in>${['Single', 'Double', 'Triple'].map((t, i) => `<button data-do="mult" data-v="${i + 1}" aria-pressed="${i === 0}">${t}</button>`).join('')}</div>
     <div class="acts" data-in><button class="miss" data-do="miss">Daneben</button><button data-do="undo">Zurück</button></div>
-    <div class="loupe" aria-hidden="true"><div class="lens"></div><span></span></div></div>`);
-  document.body.dataset.view = S.view;
+    <div class="loupe" aria-hidden="true"><div class="lens"><canvas></canvas></div><span></span></div></div>`);
+  document.body.dataset.view = view;
   mult = 1;
-  attachBoard($('.dboard'), $('.loupe'), canThrow, d => addThrow(d));
+  attachBoard($('.dboard'), $('.loupe'), canThrow, d => addThrow(d), cam && ((c, x, y, k) => camera.paint(c, S.cam, x, y, k)));
+  if (cam) showCamera($('.dboard'));
   navigator.wakeLock?.request('screen').then(w => { now === 'play' ? wake = w : w.release(); }).catch(() => {});
   const g = state();
   if (g.over) return result();
   drawPlay(g);
   nextTurn(g);
 }
+// ---------- Kamera ----------
+let fitted = false; // seit dem Oeffnen der App schon eingepasst? Beim naechsten Mal steht das Stativ bestimmt woanders.
+let aim = null, redraw = null, shots = []; // Lage der Scheibe beim Einpassen, Neuzeichnen, Testfotos
+const isPhone = () => document.body.dataset.form === 'phone' || Math.min(window.screen.width, window.screen.height) < 600;
+
+// Legt das Kamerabild ueber die gezeichnete Scheibe. Ohne Bild bleibt die gezeichnete, und man spielt einfach weiter.
+function showCamera(board) {
+  let video = null;
+  const place = () => { if (video && board.clientWidth) camera.straighten(video, S.cam, board.clientWidth, EDGE); };
+  camera.open($('.cam', board), (problem, v) => {
+    video = problem ? null : v;
+    board.classList.toggle('live', !problem);
+    $('#cs').textContent = problem ? 'Kamera aus' : '';
+    place();
+  });
+  new ResizeObserver(place).observe(board);
+}
+function fit() {
+  aim = structuredClone(S.cam) || { turn: null, pts: null };
+  show('fit', `<div class="fit"><div class="frame" role="img" aria-label="Kamerabild mit vier Punkten zum Einpassen der Dartscheibe"><svg aria-hidden="true"><path class="under"/><path/></svg>${camera.NUMBERS.map(n => `<i><b>${n}</b></i>`).join('')}</div>
+    <button class="round glass" data-do="fit-leave" aria-label="Schließen" data-in>${ic('x')}</button><p class="hint glass" data-in>Zieh die vier Punkte auf den Außenrand der Double-Felder. Es passt, wenn die Linien auf den Drähten liegen.</p>
+    <div class="fitr" data-in><button class="pill solid" data-do="fit-ok">Fertig</button><span class="grow"></span><span id="shots"></span><button class="round glass" data-do="fit-turn" aria-label="Bild drehen">${ic('turn')}</button></div>
+    <div class="wait"><p class="soft">Kamera startet …</p></div><div class="loupe" aria-hidden="true"><div class="lens"><canvas></canvas></div></div></div>`);
+  const page = $('.fit');
+  redraw = camera.attachFit($('.frame'), $('.loupe'), aim);
+  drawShots();
+  camera.open($('.frame'), (problem, v) => {
+    page.classList.toggle('on', !problem);
+    if (problem) return drawProblem(problem);
+    aim.turn ??= camera.firstTurn(v);
+    aim.pts ??= camera.firstPoints(v, aim.turn);
+    redraw();
+  });
+}
+function drawProblem(problem) {
+  const [title, text] = problem === 'verboten' ? ['Kamera nicht erlaubt', 'Tippe auf „Nochmal“ und dann auf „Erlauben“. Kommt keine Frage, schließ die App ganz und öffne sie neu.']
+    : ['Kamera startet nicht', 'Vielleicht benutzt gerade eine andere App die Kamera. Versuch es gleich noch einmal.'];
+  $('.fit .wait').innerHTML = `<div class="empty glass"><h1>${title}</h1><p>${text}</p><div class="pair"><button class="pill fill" data-do="fit-without">Ohne Kamera</button><button class="pill solid" data-do="fit-retry">Nochmal</button></div></div>`;
+}
+// Testfotos fuer die Pfeil-Erkennung. Verschwindet wieder, sobald die Erkennung fertig ist.
+function drawShots() {
+  if (!navigator.canShare?.({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] })) return;
+  $('#shots').innerHTML = `${shots.length ? `<button class="pill glass" data-do="shots-send">${plural(shots.length, 'Foto', 'Fotos')} senden</button>` : ''}<button class="pill glass" data-do="shot">Testfoto</button>`;
+}
+
 const state = () => replay(S.current.config, S.current.throws);
 const isBot = (g, i) => !!S.current.config.players[i].bot;
 function canThrow() {
@@ -495,6 +547,19 @@ const actions = {
     const { done, list } = pick; closeModal(); done(list);
   },
   leave: () => { closeModal(); openTab('home'); doSync(); },
+  fit: () => fit(),
+  'fit-leave': () => fitted ? play() : actions.leave(),
+  'fit-ok': () => { S.cam = aim; fitted = true; save(); play(); },
+  'fit-turn': () => { const v = $('.frame video'); aim.turn = (aim.turn + 1) % 4; aim.pts = camera.firstPoints(v, aim.turn); redraw(); },
+  'fit-retry': () => { $('.fit .wait').innerHTML = '<p class="soft">Kamera startet …</p>'; camera.retry(); },
+  'fit-without': () => { S.view = 'board'; save(); play(); },
+  shot: async (v, b) => {
+    b.disabled = true;
+    const file = await camera.photo(aim.turn, `darts-${String(shots.length + 1).padStart(2, '0')}.jpg`).catch(() => null);
+    if (file) shots.push(file);
+    if (now === 'fit') { drawShots(); pop($('[data-do=shots-send]')); }
+  },
+  'shots-send': () => navigator.share({ files: shots }).then(() => { shots = []; if (now === 'fit') drawShots(); }, () => {}), // abgebrochen: Fotos behalten
   key: (v, b) => {
     if (!canThrow()) return;
     const s = Number(v), m = mult;

@@ -1,7 +1,7 @@
 // Dartscheibe: Antippen mit Lupe, Markierungen und Trefferbild
 import { SECTORS, R, fieldAt, label } from './engine.js';
 
-const EDGE = 204; // aeusserer Rand des Scheibenbilds in Millimetern
+export const EDGE = 204; // aeusserer Rand des Scheibenbilds in Millimetern
 const pt = (r, a) => (r * Math.sin(a)).toFixed(2) + ' ' + (-r * Math.cos(a)).toFixed(2);
 
 function ringPart(r1, r2, i) {
@@ -19,7 +19,7 @@ function fieldPath(d) {
   return ringPart(R.outer, R.t0, i) + ringPart(R.t1, R.d0, i);
 }
 
-export const boardHTML = () => `<div class="dboard disc" role="img" aria-label="Dartscheibe zum Antippen"><svg viewBox="-204 -204 408 408"><path class="glow" fill="rgba(255,255,255,.55)" fill-rule="evenodd"/><g class="marks"></g></svg></div>`;
+export const boardHTML = () => `<div class="dboard disc" role="img" aria-label="Dartscheibe zum Antippen"><div class="cam"></div><svg viewBox="-204 -204 408 408"><path class="glow" fill="rgba(255,255,255,.55)" fill-rule="evenodd"/><g class="marks"></g></svg></div>`;
 
 export function drawMarks(board, darts) {
   board.querySelector('.marks').innerHTML = darts.filter(d => d.x !== undefined).map((d, i) =>
@@ -30,8 +30,9 @@ export function drawMarks(board, darts) {
 }
 
 // Finger auflegen: Lupe zeigt das Feld. Loslassen: Feld zaehlt. Neben der Scheibe loslassen: abbrechen.
-export function attachBoard(board, loupe, allowed, onHit) {
-  const glow = board.querySelector('.glow'), lens = loupe.querySelector('.lens'), name = loupe.querySelector('span');
+// paint zeichnet statt des festen Bilds das Kamerabild in die Lupe und meldet false, wenn es keins gibt.
+export function attachBoard(board, loupe, allowed, onHit, paint) {
+  const glow = board.querySelector('.glow'), lens = loupe.querySelector('.lens'), name = loupe.querySelector('span'), canvas = loupe.querySelector('canvas');
   let active = null;
   const read = e => {
     const b = board.getBoundingClientRect(), k = 2 * EDGE / b.width;
@@ -46,6 +47,7 @@ export function attachBoard(board, loupe, allowed, onHit) {
     const size = loupe.offsetWidth, z = 2.6, w = p.b.width * z, inner = lens.clientWidth;
     lens.style.backgroundSize = w + 'px';
     lens.style.backgroundPosition = `${inner / 2 - (e.clientX - p.b.left) * z}px ${inner / 2 - (e.clientY - p.b.top) * z}px`;
+    lens.classList.toggle('live', !!paint?.(canvas, p.x, -p.y, w / (2 * EDGE)));
     // neben den Finger setzen, dorthin wo Platz ist
     const right = e.clientX + size * 1.45 < innerWidth;
     const lx = e.clientX + (right ? size * .9 : -size * .9);
