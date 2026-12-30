@@ -214,7 +214,7 @@ const isPhone = () => document.body.dataset.form === 'phone' || Math.min(window.
 
 // Legt das Kamerabild ueber die gezeichnete Scheibe. Ohne Bild bleibt die gezeichnete, und man spielt einfach weiter.
 // Neue Pfeile traegt die App selbst ein. Stimmt einer nicht, tippt man ihn an und dann das richtige Feld.
-const NOTE = { ziehen: 'Pfeile ziehen', verdeckt: 'Scheibe verdeckt' };
+const NOTE = { start: 'Moment …', bereit: 'Bereit', ziehen: 'Pfeile ziehen', verdeckt: 'Scheibe verdeckt' };
 function showCamera(board) {
   let video = null;
   const place = () => { if (video && board.clientWidth) camera.straighten(video, S.cam, board.clientWidth, EDGE); };
@@ -248,7 +248,7 @@ function fit() {
   show('fit', `<div class="fit"><div class="frame" role="img" aria-label="Kamerabild mit vier Punkten zum Einpassen der Dartscheibe"><svg aria-hidden="true"><path class="under"/><path/></svg>${camera.NUMBERS.map(n => `<i><b>${n}</b></i>`).join('')}</div>
     <button class="round glass" data-do="fit-leave" aria-label="Schließen" data-in>${ic('x')}</button><p class="hint glass" data-in>${HINT[0]}</p>
     <div class="fitr" data-in><button class="pill solid" data-do="fit-ok">Fertig</button><span class="grow"></span><span id="shots"></span><button class="round glass" data-do="fit-turn" aria-label="Bild drehen">${ic('turn')}</button></div>
-    <div class="wait"><p class="soft">Kamera startet …</p></div><div class="loupe" aria-hidden="true"><div class="lens"><canvas></canvas></div></div></div>`);
+    <p class="rep"></p><div class="wait"><p class="soft">Kamera startet …</p></div><div class="loupe" aria-hidden="true"><div class="lens"><canvas></canvas></div></div></div>`);
   const page = $('.fit');
   redraw = camera.attachFit($('.frame'), $('.loupe'), aim);
   $('.frame').addEventListener('pointerdown', () => { watch.stop(); $('.hint').textContent = HINT[0]; }); // wer selbst zieht, hat recht
@@ -269,6 +269,8 @@ function drawProblem(problem) {
 // Testfotos fuer die Pfeil-Erkennung. Verschwindet wieder, sobald die Erkennung fertig ist.
 function drawShots() {
   if (!navigator.canShare?.({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] })) return;
+  const r = watch.report; // nach einem Spiel mit Kamera: was die Erkennung erlebt hat. Hilft beim Suchen von Fehlern.
+  if (r.looks) $('.rep').textContent = `Bericht: ${r.looks} Blicke, ${r.ms} ms, ${r.seen} gesehen, ${r.darts} Pfeile, ${r.unclear} unklar, ${r.blocked} verdeckt, ${r.frozen} gleich, ${r.area} mm²${r.error ? `, ${r.error}` : ''}`;
   $('#shots').innerHTML = `${shots.length ? `<button class="pill glass" data-do="shots-send">${plural(shots.length, 'Foto', 'Fotos')} senden</button>` : ''}<button class="pill glass" data-do="shot">Testfoto</button>`;
 }
 

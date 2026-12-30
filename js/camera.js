@@ -68,7 +68,8 @@ async function connect(again) {
   v.muted = v.autoplay = v.playsInline = true;
   v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
   me.video?.remove(); me.video = v; me.box.prepend(v);
-  const tell = () => { if (now === me && me.video === v && v.videoWidth) me.done('', v); };
+  let known = '';
+  const tell = () => { const size = `${v.videoWidth}x${v.videoHeight}`; if (now === me && me.video === v && v.videoWidth && size !== known) { known = size; me.done('', v); } };
   v.addEventListener('loadeddata', tell); v.addEventListener('resize', tell);
   v.srcObject = stream;
   v.play().catch(() => {});
@@ -191,7 +192,7 @@ export function peek(fit) {
   const [w, h] = size(v, fit.turn), m = toMatrix(fit), p = Array.from({ length: 24 }, (_, i) => project(m, 235 * Math.sin(i * Math.PI / 12), 235 * Math.cos(i * Math.PI / 12)));
   const x0 = Math.max(0, Math.min(...p.map(q => q[0]))), x1 = Math.min(w, Math.max(...p.map(q => q[0]))), y0 = Math.max(0, Math.min(...p.map(q => q[1]))), y1 = Math.min(h, Math.max(...p.map(q => q[1])));
   const k = 160 / Math.max(x1 - x0, y1 - y0);
-  return pixels('small', Math.round((x1 - x0) * k), Math.round((y1 - y0) * k), mul([k, 0, -x0 * k, 0, k, -y0 * k, 0, 0, 1], upright(v, fit.turn)))?.data;
+  return pixels('small', Math.round((x1 - x0) * k), Math.round((y1 - y0) * k), mul([k, 0, -x0 * k, 0, k, -y0 * k, 0, 0, 1], upright(v, fit.turn)));
 }
 
 // ---------- Testfotos ----------
