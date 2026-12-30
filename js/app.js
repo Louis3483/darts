@@ -40,7 +40,7 @@ function form() {
   document.body.dataset.form = phone ? 'phone' : 'tablet';
   // iPad mit altem App-Symbol: Meldet das Geraet keine Hoehe fuer die Leiste mit der Uhrzeit, obwohl sie ueber der App liegt, nehmen wir die uebliche.
   const root = document.documentElement, none = !parseFloat(getComputedStyle(root).getPropertyValue('--bar'));
-  if (!phone && none && navigator.standalone && innerHeight >= Math.min(screen.width, screen.height)) root.style.setProperty('--bar', '24px');
+  if (!phone && none && navigator.standalone && innerHeight >= Math.min(window.screen.width, window.screen.height)) root.style.setProperty('--bar', '24px');
 }
 addEventListener('resize', form); form();
 
