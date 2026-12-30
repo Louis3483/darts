@@ -170,6 +170,30 @@ export function attachFit(frame, loupe, fit) {
   return redraw;
 }
 
+// ---------- Bilder fuer die Erkennung ----------
+export const toMatrix = fit => homography(ANCHORS, inPx(now.video, fit)); // Scheibe (Millimeter, y nach unten) ins aufrechte Bild
+export const toPoints = (h, img) => ANCHORS.map(([x, y]) => { const [a, b] = project(h, x, y); return [a / img.width, b / img.height]; });
+const sheets = {};
+function pixels(name, w, h, m) {
+  const v = now?.video;
+  if (!v?.videoWidth || v.readyState < 2) return null;
+  const c = sheets[name] ||= document.createElement('canvas');
+  c.getContext('2d', { willReadFrequently: true });
+  if (c.width !== w) c.width = w; if (c.height !== h) c.height = h;
+  return draw(c, m, v).getImageData(0, 0, w, h);
+}
+// Das ganze Bild, aufrecht
+export function grab(turn) { const v = now?.video; return v?.videoWidth ? pixels('big', ...size(v, turn), upright(v, turn)) : null; }
+// Klein und nur rund um die Scheibe, zum schnellen Vergleichen
+export function peek(fit) {
+  const v = now?.video;
+  if (!v?.videoWidth) return null;
+  const [w, h] = size(v, fit.turn), m = toMatrix(fit), p = Array.from({ length: 24 }, (_, i) => project(m, 235 * Math.sin(i * Math.PI / 12), 235 * Math.cos(i * Math.PI / 12)));
+  const x0 = Math.max(0, Math.min(...p.map(q => q[0]))), x1 = Math.min(w, Math.max(...p.map(q => q[0]))), y0 = Math.max(0, Math.min(...p.map(q => q[1]))), y1 = Math.min(h, Math.max(...p.map(q => q[1])));
+  const k = 160 / Math.max(x1 - x0, y1 - y0);
+  return pixels('small', Math.round((x1 - x0) * k), Math.round((y1 - y0) * k), mul([k, 0, -x0 * k, 0, k, -y0 * k, 0, 0, 1], upright(v, fit.turn)))?.data;
+}
+
 // ---------- Testfotos ----------
 // Zum Einstellen der Pfeil-Erkennung. Genau das Bild, das die App sieht. Es bleibt im Arbeitsspeicher, bis man es selbst weitergibt.
 export async function photo(turn, name) {

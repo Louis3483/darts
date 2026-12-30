@@ -3,6 +3,7 @@ import { replay, undo, checkout, average, label, isX01, value, botThrow, BOTS } 
 import * as store from './store.js';
 import { boardHTML, drawMarks, attachBoard, heatHTML, EDGE } from './board.js';
 import * as camera from './camera.js';
+import * as watch from './watch.js';
 import { enter, pop, slide, grow, shake, countTo, burst, speak, sample, stopSample, setVoice, wakeVoice, resumeVoice } from './fx.js';
 import * as sync from './sync.js';
 
@@ -167,10 +168,13 @@ function checkName(raw) {
 // ---------- Spiel ----------
 let mult = 1, hold = null, timers = [], shown = null, wake = null;
 let pending = null, asked = 0; // Aufnahme eines Menschen, die noch bestaetigt werden muss, und seit wann das Fenster offen ist
+let fix = null; // dieser Pfeil der Aufnahme (0 bis 2) wird gerade verbessert
 const CONFIRM = 3; // Sekunden, dann geht es von selbst weiter
 const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
 const stopTimers = () => { timers.forEach(clearTimeout); timers = []; };
-function stopPlay() { stopTimers(); if (pending) { pending = null; closeModal(); } hold = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
+function stopPlay() { stopTimers(); watch.stop(); if (pending) { pending = null; closeModal(); } hold = null; fix = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
+const busy = () => now === 'play' || now === 'fit'; // hier darf der Bildschirm nicht ausgehen
+const stayOn = () => navigator.wakeLock?.request('screen').then(w => { if (!busy()) return w.release(); wake?.release?.().catch(() => {}); wake = w; }).catch(() => {});
 
 function startGame(config) {
   commit(); // ein fertiges, noch nicht gespeichertes Spiel zaehlt trotzdem
@@ -195,9 +199,9 @@ function play() {
     <div class="loupe" aria-hidden="true"><div class="lens"><canvas></canvas></div><span></span></div></div>`);
   document.body.dataset.view = view;
   mult = 1;
-  attachBoard($('.dboard'), $('.loupe'), canThrow, d => addThrow(d), cam && ((c, x, y, k) => camera.paint(c, S.cam, x, y, k)));
+  attachBoard($('.dboard'), $('.loupe'), canThrow, d => humanThrow(d), cam && ((c, x, y, k) => camera.paint(c, S.cam, x, y, k)));
   if (cam) showCamera($('.dboard'));
-  navigator.wakeLock?.request('screen').then(w => { now === 'play' ? wake = w : w.release(); }).catch(() => {});
+  stayOn();
   const g = state();
   if (g.over) return result();
   drawPlay(g);
@@ -209,6 +213,8 @@ let aim = null, redraw = null, shots = []; // Lage der Scheibe beim Einpassen, N
 const isPhone = () => document.body.dataset.form === 'phone' || Math.min(window.screen.width, window.screen.height) < 600;
 
 // Legt das Kamerabild ueber die gezeichnete Scheibe. Ohne Bild bleibt die gezeichnete, und man spielt einfach weiter.
+// Neue Pfeile traegt die App selbst ein. Stimmt einer nicht, tippt man ihn an und dann das richtige Feld.
+const NOTE = { ziehen: 'Pfeile ziehen', verdeckt: 'Scheibe verdeckt' };
 function showCamera(board) {
   let video = null;
   const place = () => { if (video && board.clientWidth) camera.straighten(video, S.cam, board.clientWidth, EDGE); };
@@ -217,24 +223,42 @@ function showCamera(board) {
     board.classList.toggle('live', !problem);
     $('#cs').textContent = problem ? 'Kamera aus' : '';
     place();
+    if (problem) return watch.stop();
+    watch.start({
+      fit: S.cam,
+      open: () => fix === null && canThrow() ? 3 - state().visit.length : 0,
+      fresh: () => !hold && !state().visit.length,
+      onDart: d => { if (fix === null && canThrow()) { hold = null; addThrow(d); } },
+      onState: s => { $('#cs').textContent = NOTE[s] || ''; },
+      onMove: pts => { S.cam = { ...S.cam, pts }; save(); place(); }, // Handy hat sich etwas bewegt
+    });
   });
   new ResizeObserver(place).observe(board);
+}
+const HINT = ['Zieh die vier Punkte auf den Außenrand der Double-Felder. Es passt, wenn die Linien auf den Drähten liegen.', 'Scheibe erkannt. Liegen die Linien auf den Drähten, tippe auf „Fertig“.'];
+function findIt() {
+  watch.search({ fit: aim, onBoard: pts => {
+    const hint = $('.hint'), text = HINT[pts ? 1 : 0];
+    if (hint.textContent !== text) hint.textContent = text;
+    if (pts) { aim.pts = pts; redraw(); }
+  } });
 }
 function fit() {
   aim = structuredClone(S.cam) || { turn: null, pts: null };
   show('fit', `<div class="fit"><div class="frame" role="img" aria-label="Kamerabild mit vier Punkten zum Einpassen der Dartscheibe"><svg aria-hidden="true"><path class="under"/><path/></svg>${camera.NUMBERS.map(n => `<i><b>${n}</b></i>`).join('')}</div>
-    <button class="round glass" data-do="fit-leave" aria-label="Schließen" data-in>${ic('x')}</button><p class="hint glass" data-in>Zieh die vier Punkte auf den Außenrand der Double-Felder. Es passt, wenn die Linien auf den Drähten liegen.</p>
+    <button class="round glass" data-do="fit-leave" aria-label="Schließen" data-in>${ic('x')}</button><p class="hint glass" data-in>${HINT[0]}</p>
     <div class="fitr" data-in><button class="pill solid" data-do="fit-ok">Fertig</button><span class="grow"></span><span id="shots"></span><button class="round glass" data-do="fit-turn" aria-label="Bild drehen">${ic('turn')}</button></div>
     <div class="wait"><p class="soft">Kamera startet …</p></div><div class="loupe" aria-hidden="true"><div class="lens"><canvas></canvas></div></div></div>`);
   const page = $('.fit');
   redraw = camera.attachFit($('.frame'), $('.loupe'), aim);
-  drawShots();
+  $('.frame').addEventListener('pointerdown', () => { watch.stop(); $('.hint').textContent = HINT[0]; }); // wer selbst zieht, hat recht
+  drawShots(); stayOn();
   camera.open($('.frame'), (problem, v) => {
     page.classList.toggle('on', !problem);
     if (problem) return drawProblem(problem);
     aim.turn ??= camera.firstTurn(v);
     aim.pts ??= camera.firstPoints(v, aim.turn);
-    redraw();
+    redraw(); findIt();
   });
 }
 function drawProblem(problem) {
@@ -251,20 +275,33 @@ function drawShots() {
 const state = () => replay(S.current.config, S.current.throws);
 const isBot = (g, i) => !!S.current.config.players[i].bot;
 function canThrow() {
-  if (now !== 'play' || !S.current || pending) return false;
+  if (now !== 'play' || !S.current) return false;
+  if (fix !== null) return true;
+  if (pending) return false;
   const g = state();
   return !g.over && !isBot(g, g.cur);
 }
 
-function addThrow(d) {
-  S.current.throws.push(d);
+function addThrow(d) { S.current.throws.push(d); settle(); }
+// Einen Pfeil der laufenden Aufnahme austauschen. Endet sie dadurch frueher, fallen die Pfeile danach weg.
+function swapThrow(d) {
+  const list = S.current.throws.slice(), first = list.length - (hold ? hold.darts : state().visit).length, k = fix;
+  list[first + k] = d;
+  let n = first + 1;
+  while (n < list.length && replay(S.current.config, list.slice(0, n)).visit.length) n++;
+  S.current.throws = list.slice(0, n);
+  fix = null; pending = null;
+  settle(k);
+}
+function settle(k) {
   save();
   stopTimers();
   const g = state();
   const ended = g.visit.length === 0;
   hold = ended ? g.lastVisit : null;
+  if (!isBot(g, ended ? g.lastVisit.player : g.cur)) watch.pull(ended);
   drawPlay(g);
-  pop($$('.slot')[(ended ? g.lastVisit.darts.length : g.visit.length) - 1]);
+  pop($$('.slot')[k ?? (ended ? g.lastVisit.darts.length : g.visit.length) - 1]);
   if (!ended) { if (isBot(g, g.cur)) nextTurn(g); return; }
   if (g.lastVisit.bust) shake($('.me'));
   if (isBot(g, g.lastVisit.player)) return endTurn(g, 1050);
@@ -277,7 +314,7 @@ function askTurn() {
   const sum = v.bust ? '<div class="sum bad">Überworfen</div>' : `<div class="sum">${n}<small>${x01 ? (n === 1 ? 'Punkt' : 'Punkte') : 'Treffer'}</small></div>`;
   openModal(`<div class="box glass turn" data-in role="dialog" aria-label="Aufnahme prüfen"><div class="row"><div class="grow"><div class="soft cut">${esc(g.players[v.player].name)}${x01 && g.legWon !== null ? ', Leg gewonnen' : ''}</div>${sum}</div>
     <div class="count" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21.5"/><circle class="left" cx="24" cy="24" r="21.5" pathLength="100" style="animation-duration:${CONFIRM}s"/></svg><b>${CONFIRM}</b></div></div>
-    <div class="darts">${v.darts.map(d => `<span class="${d.m ? '' : 'no'}">${label(d)}</span>`).join('')}</div>
+    <div class="darts">${v.darts.map((d, k) => `<button class="${d.m ? '' : 'no'}" data-do="slot" data-v="${k}" aria-label="${label(d)}, ändern">${label(d)}</button>`).join('')}</div>${S.view === 'cam' ? '<p class="soft">Falsch erkannt? Tippe auf den Pfeil.</p>' : ''}
     <div class="pair"><button class="pill fill" data-do="undo">Zurück</button><button class="pill solid" data-do="turn-ok">Fertig</button></div></div>`);
   asked = performance.now();
   for (let s = 1; s < CONFIRM; s++) later(() => { $('.count b', modal).textContent = CONFIRM - s; }, s * 1000);
@@ -318,7 +355,9 @@ function nextTurn(g) {
 
 function humanThrow(d) {
   if (!canThrow()) return;
+  if (fix !== null) return swapThrow(d);
   hold = null;
+  watch.rebase();
   addThrow(d);
 }
 
@@ -343,15 +382,16 @@ function drawPlay(g) {
   if (x01) countTo(pts, finished ? 0 : p.score);
   else { const t = Math.min(20, p.target - (hold && g.mode === 'double' ? 1 : 0)), text = g.mode === 'double' ? 'D' + t : String(t); if (pts.textContent !== text) { pts.textContent = text; pop(pts); } }
   const tip = $('#tip');
-  tip.classList.toggle('bad', !!(hold && hold.bust));
-  if (hold && x01) tip.textContent = finished ? 'Leg gewonnen' : hold.bust ? 'Überworfen' : plural(hold.points, 'Punkt', 'Punkte');
+  tip.classList.toggle('bad', !!(hold && hold.bust) && fix === null);
+  if (fix !== null) tip.textContent = 'Richtiges Feld antippen';
+  else if (hold && x01) tip.textContent = finished ? 'Leg gewonnen' : hold.bust ? 'Überworfen' : plural(hold.points, 'Punkt', 'Punkte');
   else if (x01) { const way = checkout(p.score, 3 - g.visit.length, c.doubleOut !== false); tip.textContent = way ? way.map(label).join(', ') : ''; }
   else tip.textContent = g.mode === 'double' ? plural(p.hit, 'Treffer', 'Treffer') : plural(p.darts, 'Pfeil', 'Pfeile');
   const rest = g.players.map((q, k) => ({ q, k })).filter(o => o.k !== i);
   const o = $('#oth');
   o.className = 'oth' + (rest.length === 1 ? ' one' : rest.length > 2 ? ' many' : '');
   o.innerHTML = rest.map(({ q }) => `<div><span class="cut">${esc(q.name)}${x01 && c.legs > 1 && q.legs ? ` <small>${plural(q.legs, 'Leg', 'Legs')}</small>` : ''}</span><b>${x01 ? q.score : g.mode === 'double' ? q.hit : Math.min(20, q.target)}</b></div>`).join('');
-  $('#slots').innerHTML = [0, 1, 2].map(k => darts[k] ? `<div class="slot full">${label(darts[k])}</div>` : `<div class="slot${!hold && k === darts.length ? ' now' : ''}">Pfeil ${k + 1}</div>`).join('');
+  $('#slots').innerHTML = [0, 1, 2].map(k => darts[k] ? isBot(g, i) ? `<div class="slot full">${label(darts[k])}</div>` : `<button class="slot full${fix === k ? ' now' : ''}" data-do="slot" data-v="${k}" aria-label="${label(darts[k])}, ändern">${label(darts[k])}</button>` : `<div class="slot${!hold && fix === null && k === darts.length ? ' now' : ''}">Pfeil ${k + 1}</div>`).join('');
   drawMarks($('.dboard'), darts);
   setMult(mult);
   if (!hold && darts.length === 0) $('#live').textContent = `${p.name} ist dran`;
@@ -550,7 +590,7 @@ const actions = {
   fit: () => fit(),
   'fit-leave': () => fitted ? play() : actions.leave(),
   'fit-ok': () => { S.cam = aim; fitted = true; save(); play(); },
-  'fit-turn': () => { const v = $('.frame video'); aim.turn = (aim.turn + 1) % 4; aim.pts = camera.firstPoints(v, aim.turn); redraw(); },
+  'fit-turn': () => { const v = $('.frame video'); aim.turn = (aim.turn + 1) % 4; aim.pts = camera.firstPoints(v, aim.turn); redraw(); findIt(); },
   'fit-retry': () => { $('.fit .wait').innerHTML = '<p class="soft">Kamera startet …</p>'; camera.retry(); },
   'fit-without': () => { S.view = 'board'; save(); play(); },
   shot: async (v, b) => {
@@ -571,11 +611,19 @@ const actions = {
   mult: v => { if (canThrow()) setMult(Number(v) === mult ? 1 : Number(v)); },
   miss: () => { mult = 1; humanThrow({ s: 0, m: 0 }); },
   'turn-ok': () => turnOk(),
+  // Pfeil antippen: danach zaehlt das naechste Feld fuer ihn. Noch einmal antippen bricht ab.
+  slot: v => {
+    if (!pending && (hold || !canThrow())) return;
+    if (pending && fix === null) { stopTimers(); closeModal(); }
+    fix = fix === Number(v) ? null : Number(v); mult = 1;
+    if (fix === null && pending) { drawPlay(pending); return askTurn(); }
+    drawPlay(pending || state());
+  },
   undo: () => {
     const before = S.current.throws.length;
     S.current.throws = undo(S.current.config, S.current.throws);
     if (S.current.throws.length === before) return;
-    save(); stopTimers(); if (pending) { pending = null; closeModal(); } hold = null; mult = 1;
+    save(); stopTimers(); if (pending) { pending = null; closeModal(); watch.pull(false); } hold = null; fix = null; mult = 1;
     const g = state(); drawPlay(g); nextTurn(g);
   },
   'res-undo': () => { S.current.throws = undo(S.current.config, S.current.throws); save(); play(); },
@@ -624,7 +672,8 @@ document.addEventListener('submit', e => {
 document.addEventListener('input', e => { const x = e.target.closest('form')?.parentElement.querySelector('.err'); if (x) x.textContent = ''; });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return stopSample();
-  if (now === 'play') navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {}); else doSync();
+  if (busy()) stayOn();
+  if (now !== 'play') doSync();
 });
 addEventListener('online', () => { if (now !== 'play') doSync(); });
 setInterval(() => { if (!document.hidden && now !== 'play') doSync(); }, 20000);
