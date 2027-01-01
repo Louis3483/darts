@@ -272,6 +272,10 @@ td.p { color: var(--good); font-weight: 600; } td.m { color: var(--bad); font-we
 #fx .ring { width: 16rem; height: 16rem; border-radius: 50%; border: .9rem solid; opacity: 0; }
 #fx .txt { font-size: 9rem; font-weight: 700; letter-spacing: -.05em; text-shadow: 0 .4rem 3rem rgba(0,0,0,.7); text-align: center; line-height: 1; max-width: 90vw; }
 #fx .txt.long { font-size: 4rem; letter-spacing: -.03em; }
+/* Gerade erkannter Pfeil, lesbar aus zwei Metern */
+#fx .hit { grid-area: 1 / 1; min-width: 20rem; padding: 1.5rem 2.6rem 1.6rem; border-radius: 3.2rem; text-align: center; -webkit-backdrop-filter: blur(26px) saturate(1.7) brightness(.36); backdrop-filter: blur(26px) saturate(1.7) brightness(.36); }
+#fx .hit b { display: block; font-size: 13.5rem; font-weight: 600; line-height: .84; letter-spacing: -.055em; text-indent: -.055em; }
+#fx .hit span { display: block; margin-top: 1rem; font-size: 3.1rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; color: var(--cream); white-space: nowrap; } #fx .hit.no span { color: var(--bad); }
 #live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #turn { position: absolute; inset: 0; background: var(--rand); display: none; place-content: center; justify-items: center; gap: 1.2rem; font-size: 19px; text-align: center; padding: 2rem; z-index: 20; }
 #turn svg { width: 72px; fill: none; stroke: #fff; stroke-width: 1.4; animation: turn 2.6s var(--ease) infinite; }
