@@ -209,6 +209,7 @@ export function foot(h, w, H) {
   return { x: -dot(r1, t) * s, y: -dot(r2, t) * s, z: Math.abs(dot(r3, t)) * s ** 1.5 };
 }
 
+const LONG = 140;
 const HIGH = 24; // so stark muss sich eine Farbe (0 bis 255) aendern. Direkt am Ende des Pfeils reicht weniger, je nachdem wie stark das Bild rauscht.
 
 // Vergleicht zwei gerade gezogene Bilder. Ergebnis pro Bildpunkt: Staerke des Unterschieds, Schatten zaehlen als negativ.
@@ -243,14 +244,44 @@ export function compare(old, neu) {
   return { n, half, px, d, low };
 }
 
-// Hilfen fuer den Unterschied: Flaeche in Quadratmillimetern, nur das behalten, was sich auch gegenueber b geaendert hat, einen Pfeil herausnehmen
+// Hilfen fuer den Unterschied: Flaeche in Quadratmillimetern, einen Pfeil herausnehmen
 export function changed({ d, px }) { let n = 0; for (let i = 0; i < d.length; i++) if (d[i] >= HIGH) n++; return n / px / px; }
-export function keep(a, b) { for (let i = 0; i < a.d.length; i++) if (!b.d[i]) a.d[i] = 0; }
-export function remove({ n, half, px, d }, p) {
-  for (let i = 0; i < d.length; i++) if (d[i]) {
-    const x = (i % n + .5) / px - half - p.x, y = ((i / n | 0) + .5) / px - half - p.y, s = x * p.ux + y * p.uy, t = Math.abs(y * p.ux - x * p.uy);
-    if (s < 12 && s > -190 && t < (s < -45 ? 32 : 10)) d[i] = 0;
+
+// Liegt der Bildpunkt i auf dem Pfeil p?
+const inside = ({ n, half, px }, p, i) => { const x = (i % n + .5) / px - half - p.x, y = ((i / n | 0) + .5) / px - half - p.y, s = x * p.ux + y * p.uy, t = Math.abs(y * p.ux - x * p.uy); return s < 12 && s > -190 && t < (s < -45 ? 32 : 10); };
+export function remove(diff, p) { const { d } = diff; for (let i = 0; i < d.length; i++) if (d[i] && inside(diff, p, i)) d[i] = 0; }
+
+// Alle Pfeile in einem Unterschied. Nach dem ersten bleiben oft Reste von Federn und Schatten uebrig: Die sind viel kleiner und haben keinen klaren Schaft.
+export function darts(diff, ft, most) {
+  const a = { ...diff, d: diff.d.slice() }, v = [];
+  for (let k = 0; k < most + 2 && v.length < most; k++) {
+    const p = findDart(a, ft);
+    if (!p) break;
+    remove(a, p);
+    if (v.length ? p.thin >= 26 && p.area > .3 * v[0].area : p.thin >= 22 && p.area > 300) v.push(p);
   }
+  return v;
+}
+
+// Was ist seit ref neu dazugekommen? d: compare(ref, now), known: Pfeile, die schon stecken.
+// Ein Pfeil, der nach dem Treffer noch absackt, sieht an der neuen Stelle aus wie ein zweiter. Verraeterisch ist, dass an seiner alten Stelle
+// wieder die leere Scheibe zu sehen ist. Dann wird noch einmal von vorn gezaehlt und geschaut, welcher Pfeil wirklich dazugekommen ist.
+export function news(d, ref, empty, now, ft, known, most) {
+  if (ref === empty || !empty) return { found: darts(d, ft, most), known, free: 0 };
+  const e = now.e ||= compare(empty, now), o = ref.e ||= compare(empty, ref);
+  let free = 0;
+  for (let i = 0; i < d.d.length; i++) if (o.d[i] && !e.d[i]) { d.d[i] = 0; if (o.d[i] >= HIGH) free++; } // hier steckte vorher etwas, jetzt ist es wieder leer
+  free /= d.px * d.px;
+  let found = darts(d, ft, most);
+  if (!known.length || free < 60 && (!found.length || free < .15 * found[0].area)) return { found, known, free };
+  const rest = darts(e, ft, known.length + most), stay = [];
+  const take = (q, test) => { const i = rest.map((p, n) => [test(p, q), n]).sort((a, b) => a[0] - b[0])[0]; if (!i || i[0] > 15) return false; const p = rest.splice(i[1], 1)[0]; stay.push({ ...p, x: q.x, y: q.y }); return true; };
+  // Manchmal ist nur der hintere Teil zu sehen, dann liegt die andere Spitze genau in der Verlaengerung
+  const line = (p, q) => { const x = q.x - p.x, y = q.y - p.y; return Math.abs(x * p.ux + y * p.uy) < 75 ? 1.8 * Math.abs(y * p.ux - x * p.uy) : 99; };
+  for (const q of known.filter(q => !take(q, (p, q) => Math.hypot(p.x - q.x, p.y - q.y)))) take(q, line);
+  const fresh = rest.filter(p => { let n = 0; for (let i = 0; i < d.d.length; i++) if (d.d[i] >= HIGH && inside(d, p, i)) n++; return n / d.px / d.px > .35 * p.area; });
+  found = fresh.slice(0, most).map(p => found.find(q => line(p, q) < 15) || p); // im Vergleich mit dem letzten Stand ist die Spitze am genauesten
+  return { found, known: stay, free };
 }
 
 // Sucht im Unterschied einen Pfeil. Gibt die Spitze in Millimetern zurueck (y nach unten) oder null.
@@ -291,22 +322,28 @@ function seek(diff, ft) {
   }
   if (best.v < 18) return null;
   ux = Math.cos(best.a); uy = Math.sin(best.a); cx = big.x - uy * best.o; cy = big.y + ux * best.o;
+  // Ein Pfeil steht etwa LONG Millimeter von der Scheibe ab. Damit ist klar, wie weit seine Spitze mindestens von der Mitte des Flecks weg sein muss.
+  // Davor duerfen Luecken sein: Stellen, an denen der Pfeil dieselbe Farbe hat wie die Scheibe dahinter.
+  const least = s => .5 * Math.hypot(cx + ux * s - ft.x, cy + uy * s - ft.y) * LONG / (ft.z - LONG);
   const run = () => { // von der Mitte des Schafts bis zu seinem Ende laufen. Duenne Striche nach einer Luecke sind Draehte und zaehlen nicht.
     let end = 0, hold = 0, gap = 0;
     for (let s = 0; s < 190; s += .5) {
-      if (inner(s) > .3) { hold += .5; if (gap < 2 || hold >= 2) { end = s; gap = 0; } } else { hold = 0; }
+      const w = inner(s); // hinter einer langen Luecke zaehlt nur ein klarer, schmaler Streifen und kein Rauschen
+      if (gap > 12 ? w > .5 && outer(s) < .2 : w > .3) { hold += .5; if (gap < 2 || hold >= (gap > 12 ? 4 : 2)) { end = s; gap = 0; } } else { hold = 0; }
       if (s > end) gap = s - end;
-      if (gap > 12 && s > 30) break;
+      if (gap > 12 && s > 30 && end > least(end)) break;
     }
     return end;
   };
   let end = run();
-  for (let k = 0; k < 4; k++) { // Achse genau durch die Mitte des Schafts legen
-    const rows = [];
-    for (let s = Math.max(-30, end - 85); s < end - 3; s++) { let c = 0, w = 0; if (outer(s) > .2) continue; for (let t = -4; t <= 4; t += .5) if (on(s, t)) { c++; w += t; } if (c > 1) rows.push([[1, s], w / c, 1]); }
+  for (let k = 0; k < 6; k++) { // Achse genau durch die Mitte des Schafts legen, nur mit dem vorderen Teil und zuletzt empfindlicher
+    const rows = [], wide = []; // Stellen, an denen nur eine Kante des Schafts zu sehen ist, zaehlen weniger
+    if (k > 2) lim = low;
+    for (let s = Math.max(-30, end - Math.max(32, .8 * least(end))); s < end - 3; s++) { let c = 0, w = 0; if (outer(s) > .2) continue; for (let t = -4; t <= 4; t += .5) if (on(s, t)) { c++; w += t; } if (c > 1) { rows.push([[1, s], w / c, 1]); wide.push(Math.min(1, c / 13) ** 2); } }
+    lim = HIGH;
     if (rows.length < 12) break;
     let q = null;
-    for (let pass = 0; pass < 4; pass++) { q = fitRows(rows, 2); if (!q) return null; const e = rows.map(([r, t]) => Math.abs(q[0] + q[1] * r[1] - t)), l = Math.max(.7, 2.5 * median(e)); rows.forEach((r, i) => { r[2] = e[i] < l ? (1 - (e[i] / l) ** 2) ** 2 : 0; }); }
+    for (let pass = 0; pass < 4; pass++) { q = fitRows(rows, 2); if (!q) return null; const e = rows.map(([r, t]) => Math.abs(q[0] + q[1] * r[1] - t)), l = Math.max(.7, 2.5 * median(e)); rows.forEach((r, i) => { r[2] = wide[i] * (e[i] < l ? (1 - (e[i] / l) ** 2) ** 2 : 0); }); }
     const L = Math.hypot(1, q[1]), nx = (ux - uy * q[1]) / L, ny = (uy + ux * q[1]) / L;
     cx -= uy * q[0]; cy += ux * q[0]; ux = nx; uy = ny; end = run();
   }

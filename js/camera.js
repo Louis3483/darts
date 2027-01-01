@@ -195,6 +195,9 @@ export function peek(fit) {
   return pixels('small', Math.round((x1 - x0) * k), Math.round((y1 - y0) * k), mul([k, 0, -x0 * k, 0, k, -y0 * k, 0, 0, 1], upright(v, fit.turn)));
 }
 
+// Das zuletzt untersuchte Bild als Foto
+export const still = () => new Promise(r => sheets.big.toBlob(r, 'image/jpeg', .85));
+
 // ---------- Testfotos ----------
 // Zum Einstellen der Pfeil-Erkennung. Genau das Bild, das die App sieht. Es bleibt im Arbeitsspeicher, bis man es selbst weitergibt.
 export async function photo(turn, name) {

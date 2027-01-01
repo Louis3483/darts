@@ -61,6 +61,29 @@ export function burst(text, ms = 1500) {
   setTimeout(() => parts.forEach(p => p.remove()), ms + 100);
 }
 
+// Ein erkannter Pfeil: kurz und gross genug, um ihn vom Abwurf aus zu lesen. Kommen zwei auf einmal, folgt der zweite nach dem ersten.
+// Gibt zurueck, in wie vielen Millisekunden die Anzeige wieder weg ist.
+const HIT = 1500, AFTER = 1000;
+let hits = [], free = 0;
+export function showHit(big, small, miss) {
+  const t = performance.now(), from = Math.max(t, free);
+  free = from + AFTER;
+  const go = () => {
+    const e = document.createElement('div');
+    e.className = 'hit glass' + (miss ? ' no' : ''); e.append(document.createElement('b'), document.createElement('span'));
+    e.firstChild.textContent = big; e.lastChild.textContent = small;
+    document.getElementById('fx').replaceChildren(e);
+    if (!calm()) {
+      e.animate([{ transform: 'scale(.72)', opacity: 0 }, { transform: 'scale(1.03)', opacity: 1, offset: .65 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'ease-out' });
+      hits.push(setTimeout(() => e.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.94)', opacity: 0 }], { duration: 220, easing: 'ease-in', fill: 'forwards' }), HIT - 220));
+    }
+    hits.push(setTimeout(() => e.remove(), HIT));
+  };
+  if (from > t) hits.push(setTimeout(go, from - t)); else go();
+  return from - t + HIT;
+}
+export function hideHit() { hits.forEach(clearTimeout); hits = []; free = 0; document.querySelectorAll('#fx .hit').forEach(e => e.remove()); }
+
 // ---------- Ansage ----------
 // Fertig aufgenommene Zahlen statt der Vorlesefunktion des Geraets: klingt ueberall gleich und bricht nicht ab.
 // Jede Datei in ton/ enthaelt 184 Startstellen (je 4 Byte) und dahinter die einzelnen Aufnahmen als MP3.

@@ -4,12 +4,17 @@
 // letzten bekannten Stand. Ein Pfeil zaehlt erst, wenn er zweimal hintereinander an derselben Stelle steckt. Auf ein ruhiges Bild wartet
 // sie nie: Das iPhone bewegt die Linse gegen Verwackeln staendig ein wenig. Nach der Aufnahme wartet sie, bis die Scheibe wieder leer ist.
 import * as camera from './camera.js';
-import { findBoard, refine, follow, flatten, compare, findDart, foot, changed, keep, remove, rings, fieldOf } from './detect.js';
+import { label } from './engine.js';
+import { findBoard, refine, follow, flatten, compare, foot, changed, darts, news, rings, fieldOf } from './detect.js';
 
-const TICK = 150, AGAIN = 250, ANYWAY = 2000; // Millisekunden: zwischen zwei kleinen Blicken, bis zum zweiten grossen Blick, und so oft auch ohne Aenderung
+const TICK = 150, AGAIN = 250, ANYWAY = 2000, CALM = 900; // Millisekunden: zwischen zwei kleinen Blicken, bis zum zweiten grossen Blick, so oft auch ohne Aenderung, und so lange nach einem Treffer besonders genau hinsehen
 const pause = () => new Promise(r => setTimeout(r)); // laesst zwischendurch Tipps und Bewegungen durch
 let me = null, empty = null, own, pulling = false; // laufende Beobachtung, Bild der leeren Scheibe und ihre Ringe, ob noch Pfeile gezogen werden
-export const report = { looks: 0, ms: 0, seen: 0, darts: 0, unclear: 0, blocked: 0, frozen: 0, area: 0, error: '' }; // was die Beobachtung im Spiel erlebt hat, nur zum Nachsehen
+export const report = { looks: 0, ms: 0, seen: 0, darts: 0, moved: 0, unclear: 0, blocked: 0, frozen: 0, area: 0, error: '' }; // was die Beobachtung im Spiel erlebt hat, nur zum Nachsehen
+
+// Bilder der laufenden Aufnahme, erst die leere Scheibe, dann nach jedem Pfeil. Sie helfen, wenn ein Pfeil falsch erkannt wurde, und bleiben auf dem Geraet.
+export let album = []; // { photo: Versprechen auf ein Bild, text: was die App darauf erkannt hat }
+const snap = (text, first) => { if (first) album = []; if (album.length < 8) album.push({ photo: camera.still(), text }); };
 
 const run = (w, step, ms) => { me = w; (async function loop() { try { await step(w); } catch (e) { report.error = String(e?.message || e).slice(0, 60); } if (me === w) setTimeout(loop, ms); })(); };
 export const stop = () => { me = null; };
@@ -30,8 +35,8 @@ export function search(w) {
 
 // ---------- Im Spiel ----------
 // w: { fit, open() wie viele Pfeile fehlen noch, fresh() ob in dieser Aufnahme noch keiner geworfen ist, onDart(Pfeil), onState('start' | 'bereit' | 'ziehen' | 'verdeckt'), onMove(Punkte) }
-// h: Lage der Scheibe, ref: letzter bekannter Stand, prev: voriges Bild, maybe: Pfeile, die erst einmal gesehen wurden, base: kleines Bild beim letzten Blick (null: gleich noch einmal schauen)
-export function start(w) { run({ ...w, h: null, ref: null, prev: null, maybe: null, base: null, wait: 0, soon: 0, bad: 0, tries: 0, still: 0, clear: 0, gen: 0, sum: 0, state: '' }, step, TICK); tell(me, 'start'); }
+// h: Lage der Scheibe, ref: letzter bekannter Stand, known: Pfeile, die schon stecken, prev: voriges Bild, maybe: Pfeile, die noch nicht oft genug gesehen wurden, base: kleines Bild beim letzten Blick (null: gleich noch einmal schauen)
+export function start(w) { run({ ...w, h: null, ref: null, known: [], prev: null, maybe: null, seen: 0, last: 0, base: null, wait: 0, soon: 0, bad: 0, tries: 0, still: 0, clear: 0, gen: 0, sum: 0, state: '' }, step, TICK); tell(me, 'start'); }
 // Aufnahme zu Ende (true): erst wieder zaehlen, wenn die Scheibe leer ist
 export function pull(on) { pulling = on; if (me) { me.full = me.maybe = me.base = null; me.clear = 0; if (me.open) tell(me, on ? 'ziehen' : me.ref ? 'bereit' : 'start'); } }
 // Ein Treffer wurde von Hand eingegeben: Was jetzt in der Scheibe steckt, ist bekannt
@@ -89,7 +94,7 @@ async function look(w) {
 
   if (pulling) {
     let full;
-    if (empty) { const d = compare(empty, now); full = changed(d) > 4000 || !!findDart(d, eye); }
+    if (empty) { const d = compare(empty, now); full = changed(d) > 4000 || darts(d, eye, 1).length > 0; }
     else { w.full ||= now; full = changed(compare(w.full, now)) < 300; }
     w.bad = 0;
     if (full) { w.clear = 0; tell(w, 'ziehen'); return true; }
@@ -100,8 +105,9 @@ async function look(w) {
   if (!w.ref) {
     if (!same(w, now)) return false; // steht oder laeuft noch jemand davor?
     w.bad = 0;
-    if (w.fresh() && empty && findDart(compare(empty, now), eye)) { pulling = true; tell(w, 'ziehen'); return true; } // neues Spiel, aber es stecken noch welche
-    w.ref = now; if (w.fresh()) { empty = now; own = rings(img, f.h); }
+    const in0 = empty ? darts(compare(empty, now), eye, 3) : [];
+    if (w.fresh() && in0.length) { pulling = true; tell(w, 'ziehen'); return true; } // neues Spiel, aber es stecken noch welche
+    w.ref = now; w.known = in0; snap('neuer-Stand', w.fresh()); if (w.fresh()) { empty = now; own = rings(img, f.h); }
     tell(w, 'bereit');
     return true;
   }
@@ -114,21 +120,27 @@ async function look(w) {
     w.still = 0; w.ref = null; return false;
   }
   w.bad = w.still = 0; tell(w, 'bereit');
-  const found = [];
+  let found = [], known = w.known;
   if (area > 60) {
     await pause();
-    if (empty && w.ref !== empty) keep(d, compare(empty, now)); // was jetzt wieder aussieht wie die leere Scheibe, ist kein neuer Pfeil
-    while (found.length < open) { const p = findDart(d, eye); if (!p) break; found.push(p); remove(d, p); }
+    const a = news(d, w.ref, empty, now, eye, known, open);
     await pause();
     if (gone()) return false;
-    if (!found.length && changed(d) > 150) { w.maybe = null; if (++w.tries < 6) return false; report.unclear++; } // vielleicht wackelt noch etwas
+    found = a.found;
+    if (a.known !== known) { known = a.known; if (!found.length) report.moved++; }
+    else if (!found.length && changed(d) > 150) { w.maybe = null; if (++w.tries < 6) return false; report.unclear++; } // vielleicht wackelt noch etwas
   }
-  if (found.length) {
-    const sure = w.maybe?.length === found.length && found.every(p => w.maybe.some(q => Math.hypot(p.x - q.x, p.y - q.y) < 4));
-    report.seen++; w.maybe = sure ? null : found;
-    if (!sure) return false; // noch einmal hinsehen
+  if (found.length) { // mehrmals an derselben Stelle gesehen? Kurz nach einem Treffer und bei zweien auf einmal einmal oefter, denn da wackelt oft noch der vorige
+    const twin = found.map(p => w.maybe?.find(q => Math.hypot(p.x - q.x, p.y - q.y) < 4)), n = w.maybe?.length === found.length && twin.every(Boolean) ? w.seen : 0;
+    if (n) found = found.map((p, i) => ({ ...p, x: (twin[i].x * n + p.x) / (n + 1), y: (twin[i].y * n + p.y) / (n + 1) })); // Mittelwert aller Blicke
+    report.seen++; w.seen = n + 1; w.maybe = found;
+    const tight = found.some(p => { const f = label(fieldOf(p, own)); return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, y]) => label(fieldOf({ x: p.x + x, y: p.y + y }, own)) !== f); }); // dicht an einem Draht
+    if (w.seen < (tight ? 4 : found.length > 1 || performance.now() - w.last < CALM ? 3 : 2)) return false;
+    w.last = performance.now();
   }
-  w.tries = 0; w.maybe = null; w.ref = now;
-  for (const p of found) { report.darts++; w.onDart({ ...fieldOf(p, own), x: Math.round(p.x), y: Math.round(-p.y) }); }
+  w.tries = 0; w.maybe = null; w.ref = now; w.known = [...known, ...found];
+  const list = found.map(p => ({ ...fieldOf(p, own), x: Math.round(p.x), y: Math.round(-p.y) }));
+  if (list.length) { report.darts += list.length; snap('sah_' + list.map(d => label(d).replace(' ', '-')).join('_')); }
+  for (const d of list) w.onDart(d);
   return true;
 }

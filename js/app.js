@@ -4,7 +4,7 @@ import * as store from './store.js';
 import { boardHTML, drawMarks, attachBoard, heatHTML, EDGE } from './board.js';
 import * as camera from './camera.js';
 import * as watch from './watch.js';
-import { enter, pop, slide, grow, shake, countTo, burst, speak, sample, stopSample, setVoice, wakeVoice, resumeVoice } from './fx.js';
+import { enter, pop, slide, grow, shake, countTo, burst, showHit, hideHit, speak, sample, stopSample, setVoice, wakeVoice, resumeVoice } from './fx.js';
 import * as sync from './sync.js';
 
 const $ = (q, r = document) => r.querySelector(q);
@@ -169,10 +169,10 @@ function checkName(raw) {
 let mult = 1, hold = null, timers = [], shown = null, wake = null;
 let pending = null, asked = 0; // Aufnahme eines Menschen, die noch bestaetigt werden muss, und seit wann das Fenster offen ist
 let fix = null; // dieser Pfeil der Aufnahme (0 bis 2) wird gerade verbessert
-const CONFIRM = 3; // Sekunden, dann geht es von selbst weiter
+const confirmTime = () => S.view === 'cam' ? 5 : 3; // Sekunden, dann geht es von selbst weiter. Mit Kamera laenger, denn man steht noch am Abwurf.
 const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
 const stopTimers = () => { timers.forEach(clearTimeout); timers = []; };
-function stopPlay() { stopTimers(); watch.stop(); if (pending) { pending = null; closeModal(); } hold = null; fix = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
+function stopPlay() { stopTimers(); hideHit(); wrong = false; watch.stop(); if (pending) { pending = null; closeModal(); } hold = null; fix = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
 const busy = () => now === 'play' || now === 'fit'; // hier darf der Bildschirm nicht ausgehen
 const stayOn = () => navigator.wakeLock?.request('screen').then(w => { if (!busy()) return w.release(); wake?.release?.().catch(() => {}); wake = w; }).catch(() => {});
 
@@ -210,6 +210,8 @@ function play() {
 // ---------- Kamera ----------
 let fitted = false; // seit dem Oeffnen der App schon eingepasst? Beim naechsten Mal steht das Stativ bestimmt woanders.
 let aim = null, redraw = null, shots = []; // Lage der Scheibe beim Einpassen, Neuzeichnen, Testfotos
+let wrong = false, slips = [], slip = 0; // in dieser Aufnahme einen Pfeil der Kamera verbessert oder zurueckgenommen? Bilder solcher Aufnahmen, und wie viele es schon gab
+const seen = new WeakSet(); // Pfeile, die die Kamera eingetragen hat
 const isPhone = () => document.body.dataset.form === 'phone' || Math.min(window.screen.width, window.screen.height) < 600;
 
 // Legt das Kamerabild ueber die gezeichnete Scheibe. Ohne Bild bleibt die gezeichnete, und man spielt einfach weiter.
@@ -228,7 +230,7 @@ function showCamera(board) {
       fit: S.cam,
       open: () => fix === null && canThrow() ? 3 - state().visit.length : 0,
       fresh: () => !hold && !state().visit.length,
-      onDart: d => { if (fix === null && canThrow()) { hold = null; addThrow(d); } },
+      onDart: d => { if (fix === null && canThrow()) { hold = null; seen.add(d); addThrow(d, true); } },
       onState: s => { $('#cs').textContent = NOTE[s] || ''; },
       onMove: pts => { S.cam = { ...S.cam, pts }; save(); place(); }, // Handy hat sich etwas bewegt
     });
@@ -270,8 +272,19 @@ function drawProblem(problem) {
 function drawShots() {
   if (!navigator.canShare?.({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] })) return;
   const r = watch.report; // nach einem Spiel mit Kamera: was die Erkennung erlebt hat. Hilft beim Suchen von Fehlern.
-  if (r.looks) $('.rep').textContent = `Bericht: ${r.looks} Blicke, ${r.ms} ms, ${r.seen} gesehen, ${r.darts} Pfeile, ${r.unclear} unklar, ${r.blocked} verdeckt, ${r.frozen} gleich, ${r.area} mm²${r.error ? `, ${r.error}` : ''}`;
-  $('#shots').innerHTML = `${shots.length ? `<button class="pill glass" data-do="shots-send">${plural(shots.length, 'Foto', 'Fotos')} senden</button>` : ''}<button class="pill glass" data-do="shot">Testfoto</button>`;
+  if (r.looks) $('.rep').textContent = `Bericht: ${r.looks} Blicke, ${r.ms} ms, ${r.seen} gesehen, ${r.darts} Pfeile, ${r.moved} verrutscht, ${r.unclear} unklar, ${r.blocked} verdeckt, ${r.frozen} gleich, ${r.area} mm²${r.error ? `, ${r.error}` : ''}`;
+  const n = allShots().length;
+  $('#shots').innerHTML = `${n ? `<button class="pill glass" data-do="shots-send">${plural(n, 'Foto', 'Fotos')} senden</button>` : ''}<button class="pill glass" data-do="shot">Testfoto</button>`;
+}
+const allShots = () => [...shots, ...slips.flat()];
+// Hat jemand einen Pfeil der Kamera verbessert, merkt sich die App die Bilder dieser Aufnahme, hoechstens von den letzten acht.
+// Sie liegen nur im Arbeitsspeicher und gehen erst weg, wenn man sie selbst sendet. Der Name verraet, was die App sah und was richtig war.
+function keepSlip(v) {
+  const list = watch.album.slice(), name = `wurf${String(++slip).padStart(2, '0')}`, good = v.darts.map(d => label(d).replace(' ', '-')).join('_');
+  Promise.all(list.map(a => a.photo)).then(all => {
+    const files = all.flatMap((b, i) => b ? [new File([b], `${name}-${i}_${i ? list[i].text : 'richtig_' + good}.jpg`, { type: 'image/jpeg' })] : []);
+    slips = [...slips, files].slice(-8);
+  }, () => {});
 }
 
 const state = () => replay(S.current.config, S.current.throws);
@@ -284,10 +297,11 @@ function canThrow() {
   return !g.over && !isBot(g, g.cur);
 }
 
-function addThrow(d) { S.current.throws.push(d); settle(); }
+function addThrow(d, cam) { S.current.throws.push(d); settle(undefined, cam && d); }
 // Einen Pfeil der laufenden Aufnahme austauschen. Endet sie dadurch frueher, fallen die Pfeile danach weg.
 function swapThrow(d) {
   const list = S.current.throws.slice(), first = list.length - (hold ? hold.darts : state().visit).length, k = fix;
+  if (seen.has(list[first + k])) wrong = true;
   list[first + k] = d;
   let n = first + 1;
   while (n < list.length && replay(S.current.config, list.slice(0, n)).visit.length) n++;
@@ -295,7 +309,13 @@ function swapThrow(d) {
   fix = null; pending = null;
   settle(k);
 }
-function settle(k) {
+// Was sagt die Ansage? Immer nur die Zahl: Punkte der Aufnahme, im Training die Treffer
+function announce(g) {
+  const v = g.lastVisit, x01 = isX01(g.mode), big = g.over || g.legWon !== null || (x01 && v.points === 180);
+  speak(x01 ? v.points : v.hits, big ? 2 : x01 && v.points >= 100 ? 1 : 0);
+}
+// k: dieser Pfeil wurde verbessert, auto: diesen Pfeil hat die Kamera gerade erkannt
+function settle(k, auto) {
   save();
   stopTimers();
   const g = state();
@@ -304,15 +324,17 @@ function settle(k) {
   if (!isBot(g, ended ? g.lastVisit.player : g.cur)) watch.pull(ended);
   drawPlay(g);
   pop($$('.slot')[k ?? (ended ? g.lastVisit.darts.length : g.visit.length) - 1]);
+  const wait = auto ? showHit(isX01(g.mode) || !auto.m ? value(auto) : (auto.m > 1 ? 'DT'[auto.m - 2] : '') + (auto.s === 25 ? 'Bull' : auto.s), label(auto), !auto.m) : 0;
   if (!ended) { if (isBot(g, g.cur)) nextTurn(g); return; }
   if (g.lastVisit.bust) shake($('.me'));
   if (isBot(g, g.lastVisit.player)) return endTurn(g, 1050);
-  pending = g; later(askTurn, 260); // kurz warten, damit man den letzten Pfeil noch landen sieht
+  if (S.view === 'cam') announce(g); // mit Kamera sofort, nach einer Verbesserung noch einmal
+  pending = g; later(askTurn, Math.max(260, wait)); // kurz warten, damit man den letzten Pfeil noch landen sieht
 }
 
-// Zwischenfenster nach der Aufnahme eines Menschen: pruefen, dann "Fertig" oder "Zurueck". Ohne Tipp geht es nach drei Sekunden weiter.
+// Zwischenfenster nach der Aufnahme eines Menschen: pruefen, dann "Fertig" oder "Zurueck". Ohne Tipp geht es nach ein paar Sekunden weiter.
 function askTurn() {
-  const g = pending, v = g.lastVisit, x01 = isX01(g.mode), n = x01 ? v.points : v.hits;
+  const CONFIRM = confirmTime(), g = pending, v = g.lastVisit, x01 = isX01(g.mode), n = x01 ? v.points : v.hits;
   const sum = v.bust ? '<div class="sum bad">Überworfen</div>' : `<div class="sum">${n}<small>${x01 ? (n === 1 ? 'Punkt' : 'Punkte') : 'Treffer'}</small></div>`;
   openModal(`<div class="box glass turn" data-in role="dialog" aria-label="Aufnahme prüfen"><div class="row"><div class="grow"><div class="soft cut">${esc(g.players[v.player].name)}${x01 && g.legWon !== null ? ', Leg gewonnen' : ''}</div>${sum}</div>
     <div class="count" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21.5"/><circle class="left" cx="24" cy="24" r="21.5" pathLength="100" style="animation-duration:${CONFIRM}s"/></svg><b>${CONFIRM}</b></div></div>
@@ -332,8 +354,9 @@ function turnOk() {
 // Aufnahme steht fest: ansagen, feiern, weiter zum Naechsten
 function endTurn(g, wait) {
   const v = g.lastVisit, x01 = isX01(g.mode);
-  const big = g.over || g.legWon !== null || (x01 && v.points === 180);
-  speak(x01 ? v.points : v.hits, big ? 2 : x01 && v.points >= 100 ? 1 : 0); // immer nur die Zahl: Punkte der Aufnahme, im Training die Treffer
+  if (S.view !== 'cam' || isBot(g, v.player)) announce(g); // sonst kam die Ansage schon
+  const auto = v.darts.some(d => seen.has(d));
+  if (!isBot(g, v.player)) { if (wrong || auto && v.darts.some(d => d.m && !seen.has(d))) keepSlip(v); wrong = false; } // verbessert, zurueckgenommen oder uebersehen
   if (g.over) {
     const names = joinNames(g.winners.map(i => g.players[i].name));
     burst(g.players.length === 1 ? 'Geschafft' : g.winners.length > 1 ? 'Unentschieden' : `${names} gewinnt`, 1900); wait = 1900;
@@ -359,6 +382,7 @@ function humanThrow(d) {
   if (!canThrow()) return;
   if (fix !== null) return swapThrow(d);
   hold = null;
+
   watch.rebase();
   addThrow(d);
 }
@@ -601,7 +625,7 @@ const actions = {
     if (file) shots.push(file);
     if (now === 'fit') { drawShots(); pop($('[data-do=shots-send]')); }
   },
-  'shots-send': () => navigator.share({ files: shots }).then(() => { shots = []; if (now === 'fit') drawShots(); }, () => {}), // abgebrochen: Fotos behalten
+  'shots-send': () => navigator.share({ files: allShots() }).then(() => { shots = []; slips = []; if (now === 'fit') drawShots(); }, () => {}), // abgebrochen: Fotos behalten
   key: (v, b) => {
     if (!canThrow()) return;
     const s = Number(v), m = mult;
@@ -616,16 +640,18 @@ const actions = {
   // Pfeil antippen: danach zaehlt das naechste Feld fuer ihn. Noch einmal antippen bricht ab.
   slot: v => {
     if (!pending && (hold || !canThrow())) return;
+    hideHit();
     if (pending && fix === null) { stopTimers(); closeModal(); }
     fix = fix === Number(v) ? null : Number(v); mult = 1;
     if (fix === null && pending) { drawPlay(pending); return askTurn(); }
     drawPlay(pending || state());
   },
   undo: () => {
-    const before = S.current.throws.length;
-    S.current.throws = undo(S.current.config, S.current.throws);
-    if (S.current.throws.length === before) return;
-    save(); stopTimers(); if (pending) { pending = null; closeModal(); watch.pull(false); } hold = null; fix = null; mult = 1;
+    const before = S.current.throws;
+    S.current.throws = undo(S.current.config, before);
+    if (S.current.throws.length === before.length) return;
+    if (seen.has(before[S.current.throws.length])) wrong = true;
+    save(); stopTimers(); hideHit(); if (pending) { pending = null; closeModal(); watch.pull(false); } hold = null; fix = null; mult = 1;
     const g = state(); drawPlay(g); nextTurn(g);
   },
   'res-undo': () => { S.current.throws = undo(S.current.config, S.current.throws); save(); play(); },
