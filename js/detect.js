@@ -244,6 +244,95 @@ export function compare(old, neu) {
   return { n, half, px, d, low };
 }
 
+// Rechnet anderes Licht heraus, zum Beispiel eine Lampe von der Seite: Das neue Bild bekommt die Helligkeit und Farbe des alten.
+// Licht aendert sich ueber die Scheibe hinweg nur langsam, Pfeile dagegen sind kleine Flecken und fallen beim Ausgleichen heraus.
+// Im Ergebnis ist nur die Flaeche innerhalb des aeusseren Drahts. Sie ist eben und sieht darum auch von einem anderen Standort gleich aus.
+export function relight(old, neu) {
+  const { n, half, px, data: b } = neu, a = old.data, out = new Uint8ClampedArray(b.length), T = 16, rows = [[], [], []];
+  const terms = (x, y) => [1, x, y, x * x, x * y, y * y], place = v => ((v + T / 2) / px - half) / R.d1;
+  for (let Y = 0; Y + T <= n; Y += T) for (let X = 0; X + T <= n; X += T) {
+    const x = place(X), y = place(Y);
+    if (x * x + y * y > .96) continue;
+    const s = [0, 0, 0], t = [0, 0, 0];
+    for (let v = 1; v < T; v += 2) for (let u = 1; u < T; u += 2) { const i = ((Y + v) * n + X + u) * 3; for (let c = 0; c < 3; c++) { s[c] += a[i + c]; t[c] += b[i + c]; } }
+    if (!(s[0] + s[1] + s[2]) || !(t[0] + t[1] + t[2])) continue; // ausserhalb des Kamerabilds
+    const w = terms(x, y);
+    for (let c = 0; c < 3; c++) { const o = s[c] / 16320, m = t[c] / 16320; if (m < .97) rows[c].push([[...w.map(k => k * o), ...w], m, 1]); } // 64 Bildpunkte mal 255
+  }
+  const light = rows.map(r => {
+    let q = null;
+    for (let pass = 0; pass < 9 && r.length > 200; pass++) {
+      q = fitRows(r, 12);
+      if (!q) return null;
+      const e = r.map(([k, m]) => Math.abs(k.reduce((v, w, i) => v + w * q[i], 0) - m)), l = Math.max(.015, 2.5 * median(e));
+      r.forEach((k, i) => { k[2] = e[i] < l ? (1 - (e[i] / l) ** 2) ** 2 : 0; });
+    }
+    return q;
+  });
+  if (light.some(q => !q)) return null;
+  const S = 8, edge = ((R.d1 + 2) * px) ** 2, mid = n / 2;
+  for (let Y = 0; Y < n; Y += S) for (let X = 0; X < n; X += S) {
+    if ((X + S / 2 - mid) ** 2 + (Y + S / 2 - mid) ** 2 > edge + 4000) continue;
+    const w = terms(((X + S / 2) / px - half) / R.d1, ((Y + S / 2) / px - half) / R.d1), gain = light.map(q => Math.max(.15, w.reduce((v, k, i) => v + k * q[i], 0))), plus = light.map(q => 255 * w.reduce((v, k, i) => v + k * q[i + 6], 0));
+    for (let y = Y; y < Y + S && y < n; y++) for (let x = X; x < X + S && x < n; x++) {
+      const i = (y * n + x) * 3;
+      if ((x - mid) ** 2 + (y - mid) ** 2 > edge || !b[i] && !b[i + 1] && !b[i + 2]) continue;
+      for (let c = 0; c < 3; c++) out[i + c] = Math.max(1, (b[i + c] - plus[c]) / gain[c]);
+    }
+  }
+  return { n, half, px, data: out };
+}
+
+// Wie viel von der Scheibe ist in now zu sehen, 0 bis 1? Draehte und Feldgrenzen bleiben bei jedem Licht erkennbar, vor einem Menschen dagegen nicht.
+export function visible(empty, now) {
+  const { n, px, data: D } = empty, N = now.data, T = 12, A = T * T, rr = (R.d1 * px) ** 2; let all = 0, seen = 0;
+  for (let Y = T; Y + 2 * T <= n; Y += T) for (let X = T + (Y / T & 1) * T; X + 2 * T <= n; X += 2 * T) {
+    if ((X + T / 2 - n / 2) ** 2 + (Y + T / 2 - n / 2) ** 2 > rr) continue;
+    let best = 0, flat = false;
+    for (let dy = -2; dy <= 2 && !flat; dy++) for (let dx = -2; dx <= 2; dx++) {
+      let a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+      for (let y = Y; y < Y + T; y++) for (let x = X; x < X + T; x++) { const k = D[((y + dy) * n + x + dx) * 3 + 1], m = N[(y * n + x) * 3 + 1]; a += k; b += m; aa += k * k; bb += m * m; ab += k * m; }
+      aa -= a * a / A; bb -= b * b / A; ab -= a * b / A;
+      if (aa < 400 * A) { flat = true; break; } // hier ist nichts, woran man die Scheibe erkennt
+      if (ab > 0 && bb > 0) best = Math.max(best, ab * ab / aa / bb);
+    }
+    if (flat) continue;
+    all++; if (best > .5) seen++;
+  }
+  return all ? seen / all : 0;
+}
+
+// Wie viel von den Pfeilen aus dem Bild full ist in now wieder verschwunden? 0: alle stecken noch, 1: die Scheibe ist leer, null: in full war kein Pfeil.
+// Geschaut wird nur dort, wo in full Pfeile sind, und nur auf das Muster in kleinen Kaestchen. Helligkeit und Farbe sind egal, darum stoert auch ein harter Schatten nicht.
+export function pulled(empty, full, now) {
+  const { n } = empty, T = 12; let diff = compare(empty, full), all = 0, gone = 0;
+  const lit = changed(diff) > 10000 && relight(empty, full); if (lit) diff = compare(empty, lit); // so viel sind nie nur Pfeile: Schon waehrend der Aufnahme war das Licht anders
+  const { d } = diff;
+  if (visible(empty, now) < .8) return 0; // es steht noch jemand davor
+  const miss = (pic, N, X, Y) => { // Was bleibt pro Bildpunkt uebrig, wenn das Kaestchen aus pic so hell gemacht wird wie in N? Kleine Verschiebungen sind erlaubt.
+    const D = pic.data; let best = Infinity;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      let sum = 0;
+      for (let c = 0; c < 3; c++) {
+        let a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+        for (let y = Y; y < Y + T; y++) for (let x = X; x < X + T; x++) { const k = D[((y + dy) * n + x + dx) * 3 + c], m = N[(y * n + x) * 3 + c]; a += k; b += m; aa += k * k; bb += m * m; ab += k * m; }
+        if (!b) return NaN; // ausserhalb des Kamerabilds
+        const A = T * T; aa -= a * a / A; bb -= b * b / A; ab -= a * b / A;
+        const g = Math.max(.4, Math.min(1.6, aa ? ab / aa : 1)); sum += bb - 2 * g * ab + g * g * aa;
+      }
+      if (sum < best) best = sum;
+    }
+    return best / T / T;
+  };
+  for (let Y = T; Y + 2 * T <= n; Y += T) for (let X = T; X + 2 * T <= n; X += T) {
+    let m = 0; for (let y = Y; y < Y + T; y++) for (let x = X; x < X + T; x++) if (d[y * n + x] >= HIGH) m++;
+    if (m < .35 * T * T || !(miss(empty, full.data, X, Y) > 250)) continue; // nur anders beleuchtet: kein Pfeil
+    const e = miss(empty, now.data, X, Y), f = miss(full, now.data, X, Y);
+    if (!(e >= 0 && f >= 0)) continue;
+    all++; if (e < f) gone++;
+  }
+  return all > 7 ? gone / all : null;
+}
 // Hilfen fuer den Unterschied: Flaeche in Quadratmillimetern, einen Pfeil herausnehmen
 export function changed({ d, px }) { let n = 0; for (let i = 0; i < d.length; i++) if (d[i] >= HIGH) n++; return n / px / px; }
 

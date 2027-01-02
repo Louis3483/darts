@@ -41,7 +41,10 @@ export function countTo(el, to) {
 }
 
 // Grosser Moment: Ringe in den Farben der Dartscheibe und ein Text
+let cheering = 0;
+export function hideBurst() { clearTimeout(cheering); document.querySelectorAll('#fx > :not(.hit)').forEach(e => e.remove()); }
 export function burst(text, ms = 1500) {
+  clearTimeout(cheering);
   const fx = document.getElementById('fx');
   const t = document.createElement('div');
   t.className = 'txt' + (text.length > 4 ? ' long' : '');
@@ -49,7 +52,7 @@ export function burst(text, ms = 1500) {
   const dim = document.createElement('div');
   dim.className = 'dim';
   const parts = [dim, t];
-  if (calm()) { fx.replaceChildren(...parts); setTimeout(() => parts.forEach(p => p.remove()), ms); return; }
+  if (calm()) { fx.replaceChildren(...parts); cheering = setTimeout(hideBurst, ms); return; }
   ['#D93A2F', '#F2E6CC', '#1F8F58', '#D93A2F'].forEach((c, i) => {
     const r = document.createElement('div');
     r.className = 'ring'; r.style.borderColor = c; parts.splice(1, 0, r);
@@ -58,7 +61,7 @@ export function burst(text, ms = 1500) {
   fx.replaceChildren(...parts);
   dim.animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 1, offset: .75 }, { opacity: 0 }], { duration: ms, fill: 'forwards' });
   t.animate([{ transform: 'scale(.4)', opacity: 0 }, { transform: 'scale(1.1)', opacity: 1, offset: .2 }, { transform: 'scale(1)', opacity: 1, offset: .32 }, { transform: 'scale(1)', opacity: 1, offset: .78 }, { transform: 'scale(1.25)', opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'forwards' });
-  setTimeout(() => parts.forEach(p => p.remove()), ms + 100);
+  cheering = setTimeout(hideBurst, ms + 100);
 }
 
 // Ein erkannter Pfeil: kurz und gross genug, um ihn vom Abwurf aus zu lesen. Kommen zwei auf einmal, folgt der zweite nach dem ersten.

@@ -5,11 +5,12 @@
 // sie nie: Das iPhone bewegt die Linse gegen Verwackeln staendig ein wenig. Nach der Aufnahme wartet sie, bis die Scheibe wieder leer ist.
 import * as camera from './camera.js';
 import { label } from './engine.js';
-import { findBoard, refine, follow, flatten, compare, foot, changed, darts, news, rings, fieldOf } from './detect.js';
+import { findBoard, refine, follow, flatten, compare, relight, pulled, foot, changed, darts, news, rings, fieldOf } from './detect.js';
 
 const TICK = 150, AGAIN = 250, ANYWAY = 2000, CALM = 900; // Millisekunden: zwischen zwei kleinen Blicken, bis zum zweiten grossen Blick, so oft auch ohne Aenderung, und so lange nach einem Treffer besonders genau hinsehen
 const pause = () => new Promise(r => setTimeout(r)); // laesst zwischendurch Tipps und Bewegungen durch
 let me = null, empty = null, own, pulling = false; // laufende Beobachtung, Bild der leeren Scheibe und ihre Ringe, ob noch Pfeile gezogen werden
+let full = null, cleared = false; // beim Ziehen: Bild mit allen Pfeilen, und ob die Scheibe danach leer war
 export const report = { looks: 0, ms: 0, seen: 0, darts: 0, moved: 0, unclear: 0, blocked: 0, frozen: 0, area: 0, error: '' }; // was die Beobachtung im Spiel erlebt hat, nur zum Nachsehen
 
 // Bilder der laufenden Aufnahme, erst die leere Scheibe, dann nach jedem Pfeil. Sie helfen, wenn ein Pfeil falsch erkannt wurde, und bleiben auf dem Geraet.
@@ -38,12 +39,15 @@ export function search(w) {
 // h: Lage der Scheibe, ref: letzter bekannter Stand, known: Pfeile, die schon stecken, prev: voriges Bild, maybe: Pfeile, die noch nicht oft genug gesehen wurden, base: kleines Bild beim letzten Blick (null: gleich noch einmal schauen)
 export function start(w) { run({ ...w, h: null, ref: null, known: [], prev: null, maybe: null, seen: 0, last: 0, base: null, wait: 0, soon: 0, bad: 0, tries: 0, still: 0, clear: 0, gen: 0, sum: 0, state: '' }, step, TICK); tell(me, 'start'); }
 // Aufnahme zu Ende (true): erst wieder zaehlen, wenn die Scheibe leer ist
-export function pull(on) { pulling = on; if (me) { me.full = me.maybe = me.base = null; me.clear = 0; if (me.open) tell(me, on ? 'ziehen' : me.ref ? 'bereit' : 'start'); } }
+export function pull(on) { pulling = on; full = on && me?.ref || null; cleared = false; if (me) { me.full = me.maybe = me.base = null; me.clear = me.still = 0; if (me.open) tell(me, on ? 'ziehen' : me.ref ? 'bereit' : 'start'); } }
 // Ein Treffer wurde von Hand eingegeben: Was jetzt in der Scheibe steckt, ist bekannt
 export function rebase() {
   if (pulling) { pulling = false; empty = null; }
+  cleared = false;
   if (me) { me.ref = me.prev = me.maybe = me.base = null; me.gen++; }
 }
+// Die Kamera wurde neu eingerichtet. first: In dieser Aufnahme ist noch kein Pfeil geworfen. Dann ist die Scheibe jetzt leer, und alles beginnt von vorn.
+export function renew(first) { if (pulling || first) { pulling = cleared = false; empty = full = null; } }
 function tell(w, state) { if (w.state !== state) w.onState(w.state = state); }
 
 // Mittlere Farbe in Kaestchen von 8 mal 8 Bildpunkten. So faellt ein Pfeil auf, Rauschen und Zittern dagegen nicht.
@@ -75,6 +79,25 @@ function blocked(w) { report.blocked++; w.maybe = null; w.wait = performance.now
 // Sieht es noch genauso aus wie beim Blick davor?
 function same(w, now) { const yes = !!w.prev && changed(compare(w.prev, now)) < 300; w.prev = now; return yes; }
 
+// Was ist anders als auf der leeren Scheibe? Ist es sehr viel, kann es auch am Licht oder an einem neuen Standort liegen. Dann wird das zuerst herausgerechnet.
+function since(now, eye, most) {
+  let d = compare(empty, now), much = changed(d) > 4000;
+  const other = much, lit = much && relight(empty, now);
+  if (lit) { d = compare(empty, lit); much = changed(d) > 2500; }
+  return { much, other, list: darts(d, eye, most) };
+}
+
+// Sind alle Pfeile gezogen? Steht das Handy noch am selben Platz, hilft bei anderem Licht der Blick auf genau die Stellen, an denen sie steckten.
+// Gemessen an den Testfotos: leer ab 0,97, mit einem letzten Pfeil hoechstens 0,76. Ergebnis null: sieht leer aus, aber das Bild ist noch nicht ruhig.
+function clean(w, now, eye) {
+  if (changed(compare(empty, now)) > 4000 && full.pts.every(([x, y], i) => Math.hypot(x - now.pts[i][0], y - now.pts[i][1]) < .03)) {
+    const gone = pulled(empty, full, now), calm = same(w, now);
+    if (gone !== null) return gone > .87 && (calm || null);
+  }
+  const s = since(now, eye, 1);
+  return !s.much && !s.list.length;
+}
+
 // Ein Blick auf das grosse Bild. Gibt true zurueck, wenn alles klar ist und die App erst bei der naechsten Aenderung wieder schauen muss.
 async function look(w) {
   const img = camera.grab(w.fit.turn), gen = w.gen, gone = () => me !== w || w.gen !== gen;
@@ -88,26 +111,28 @@ async function look(w) {
   if (far > 2.5) w.onMove(w.pts = pts);
   w.h = f.h;
   await pause();
-  const now = flatten(img, f.h), eye = foot(f.h, img.width, img.height);
+  const now = flatten(img, f.h), eye = foot(f.h, img.width, img.height); now.pts = pts;
   await pause();
   if (gone()) return;
 
   if (pulling) {
-    let full;
-    if (empty) { const d = compare(empty, now); full = changed(d) > 4000 || darts(d, eye, 1).length > 0; }
-    else { w.full ||= now; full = changed(compare(w.full, now)) < 300; }
+    let free;
+    full ||= now;
+    if (empty) free = clean(w, now, eye);
+    else { w.full ||= now; free = changed(compare(w.full, now)) >= 300; }
     w.bad = 0;
-    if (full) { w.clear = 0; tell(w, 'ziehen'); return true; }
+    if (!free) { w.clear = 0; tell(w, 'ziehen'); return free === false; }
     if (++w.clear < 2) return false;
-    pulling = false; w.ref = w.prev = null;
+    pulling = false; cleared = true; w.ref = w.prev = null; w.still = 0;
   }
   const open = w.open();
   if (!w.ref) {
     if (!same(w, now)) return false; // steht oder laeuft noch jemand davor?
     w.bad = 0;
-    const in0 = empty ? darts(compare(empty, now), eye, 3) : [];
-    if (w.fresh() && in0.length) { pulling = true; tell(w, 'ziehen'); return true; } // neues Spiel, aber es stecken noch welche
-    w.ref = now; w.known = in0; snap('neuer-Stand', w.fresh()); if (w.fresh()) { empty = now; own = rings(img, f.h); }
+    const s = empty && since(now, eye, 3), in0 = s && !(cleared && s.other) ? s.list : []; // gerade erst leer bei anderem Licht: nicht noch einmal suchen
+    if (w.fresh() && in0.length) { pulling = true; full = now; tell(w, 'ziehen'); return true; } // neues Spiel, aber es stecken noch welche
+    const bare = w.fresh() || cleared && !in0.length; // auch wenn die Pfeile schon gezogen sind, waehrend der Computer noch wirft
+    cleared = false; w.ref = now; w.known = in0; snap('neuer-Stand', bare); if (bare) { empty = now; own = rings(img, f.h); }
     tell(w, 'bereit');
     return true;
   }

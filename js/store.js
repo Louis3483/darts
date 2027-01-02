@@ -3,10 +3,12 @@
 // stats und best enthalten nur, was auf DIESEM Geraet gespielt wurde. others enthaelt den letzten bekannten Stand
 // der anderen Geraete. Angezeigt wird immer die Summe aus beiden: totals(). So wird nie etwas doppelt gezaehlt.
 // Zuruecksetzen merkt sich nur den Zeitpunkt (zero). Alles, was davor geworfen wurde, zaehlt auf keinem Geraet mehr.
-import { isX01 } from './engine.js';
+import { isX01, BOTS } from './engine.js';
 
 const KEY = 'darts.v1';
-const WEEK = 7 * 24 * 3600 * 1000;
+const KEEP = 400; // so viele Spiele werden zusaetzlich einzeln aufgehoben, zusammen hoechstens etwa 300 kB
+const isMap = o => !!o && typeof o === 'object' && !Array.isArray(o);
+export const badName = n => typeof n !== 'string' || !n || n.startsWith('__') || n in {}; // „constructor“ und aehnliche Woerter haben in JavaScript eine eigene Bedeutung
 
 export function empty() {
   return { names: [], config: null, view: 'pad', voice: 'de', caller: 'ruhig', stats: {}, best: {}, current: null,
@@ -17,13 +19,37 @@ export function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY));
     if (raw && typeof raw === 'object') {
-      const s = { ...empty(), ...raw };
+      const s = repair({ ...empty(), ...raw });
       if (typeof s.voice === 'boolean') s.voice = s.voice ? 'de' : ''; // frueher nur an oder aus
       for (const n of s.names) s.people[n] ||= { on: true, t: 1, zero: 0 }; // Spieler aus frueheren Fassungen
       return s;
     }
   } catch { /* beschaedigte Daten: neu anfangen */ }
   return empty();
+}
+
+// Ist ein Teil der gespeicherten Daten kaputt, faellt nur dieser Teil weg. Alles andere bleibt unveraendert.
+function repair(s) {
+  const fix = empty(), only = (o, good) => { for (const k in o) if (!good(o[k], k)) delete o[k]; };
+  for (const k of ['stats', 'best', 'people', 'others']) if (!isMap(s[k])) s[k] = fix[k];
+  for (const k of ['names', 'fresh']) if (!Array.isArray(s[k])) s[k] = fix[k];
+  for (const k of ['config', 'current', 'sync', 'cam']) if (!isMap(s[k])) s[k] = null;
+  const zero = (o, keys) => { for (const k of keys) if (!Number.isFinite(o[k])) o[k] = 0; }; // fehlende Zahlen zaehlen als 0
+  const counts = all => { only(all, isMap); for (const x of Object.values(all)) { zero(x, [...SUMS, 'best']); if (!isMap(x.hits)) x.hits = {}; only(x.hits, Number.isFinite); } };
+  const games = all => { only(all, isMap); for (const n in all) only(all[n], b => isMap(b) && Number.isFinite(b.value) && typeof b.date === 'string' && Array.isArray(b.vs)); };
+  zero(s, ['zero']);
+  only(s.people, (p, n) => isMap(p) && !badName(n)); for (const p of Object.values(s.people)) zero(p, ['t', 'zero']);
+  if (!s.names.length) s.names = Object.keys(s.people).filter(n => s.people[n].on);
+  s.names = [...new Set(s.names)].filter(n => !badName(n));
+  counts(s.stats); games(s.best);
+  for (const id in s.others) { const d = clean(s.others[id]); if (d) s.others[id] = d; else delete s.others[id]; }
+  s.fresh = s.fresh.filter(g => isMap(g) && Number.isFinite(g.t) && isMap(g.stats) && isMap(g.best));
+  for (const g of s.fresh) { counts(g.stats); games(g.best); }
+  const plays = c => isMap(c) && ['501', '301', 'clock', 'double'].includes(c.mode) && Array.isArray(c.players) && c.players.every(p => isMap(p) && typeof p.name === 'string' && (!p.bot || p.bot in BOTS));
+  if (!plays(s.config)) s.config = null;
+  if (s.current && !(plays(s.current.config) && s.current.config.players.length && Array.isArray(s.current.throws) && s.current.throws.every(d => isMap(d) && Number.isFinite(d.s) && Number.isFinite(d.m)))) s.current = null;
+  if (s.cam && !(Array.isArray(s.cam.pts) && s.cam.pts.length === 4 && s.cam.pts.every(p => Array.isArray(p) && p.every(Number.isFinite)))) s.cam = null;
+  return s;
 }
 
 export function save(s) {
@@ -56,19 +82,20 @@ export function totals(s) {
   return all;
 }
 
-// Uebernimmt ein beendetes Spiel in Statistik und Historie
+// Uebernimmt ein beendetes Spiel in Statistik und Historie. Wer inzwischen geloescht wurde, zaehlt nicht mehr.
 export function record(s, config, state, date, now = Date.now()) {
   const others = i => config.players.filter((_, k) => k !== i).map(p => p.name);
   const game = { t: now, stats: {}, best: {} };
   state.players.forEach((p, i) => {
-    if (p.bot || !p.darts) return;
+    if (p.bot || !p.darts || s.people[p.name]?.on === false) return;
     if (isX01(config.mode)) game.stats[p.name] = { games: 1, ...Object.fromEntries(['darts', 'points', 'best', 'tri', 'dbl', 'miss'].map(k => [k, p[k]])), hits: { ...p.hits } };
     const value = isX01(config.mode) ? p.bestLeg : config.mode === 'clock' ? (p.done ? p.darts : null) : p.hit;
     if (value !== null) game.best[p.name] = { [config.mode]: { value, date, vs: others(i) } };
     add(s, p.name, game.stats[p.name], game.best[p.name]);
   });
   // Die letzten Spiele einzeln aufheben: Kommt spaeter ein Zuruecksetzen vom anderen Geraet an, bleiben die neueren erhalten.
-  s.fresh = [...s.fresh, game].filter(g => g.t > now - WEEK).slice(-60);
+  // Ohne Frist, denn ein Geraet kann lange ohne Internet sein.
+  s.fresh = [...s.fresh, game].slice(-KEEP);
 }
 
 // ---------- Spieler und Zuruecksetzen ----------
@@ -100,13 +127,14 @@ export const doc = s => ({ v: 1, zero: s.zero, people: s.people, stats: s.stats,
 export function clean(d) {
   if (!d || d.v !== 1) return null;
   const n = (v, max = 1e15) => Number.isFinite(v) && v >= 0 ? Math.min(max, Math.round(v)) : 0;
-  const map = o => Object.entries(o && typeof o === 'object' ? o : {});
+  const map = o => Object.entries(isMap(o) ? o : {}).filter(([, v]) => v && typeof v === 'object'); // alles darin muss selbst wieder Felder haben
+  const counts = o => Object.entries(isMap(o) ? o : {});
   const people = {}, stats = {}, best = {};
-  for (const [name, p] of map(d.people)) if (name && name.length <= 12 && !name.startsWith('__')) people[name] = { on: !!p.on, t: n(p.t), zero: n(p.zero) };
+  for (const [name, p] of map(d.people)) if (name.length <= 12 && !badName(name)) people[name] = { on: !!p.on, t: n(p.t), zero: n(p.zero) };
   for (const [name, x] of map(d.stats)) if (people[name]) {
     stats[name] = { ...emptyStats(), best: n(x.best, 180), hits: {} };
     for (const k of SUMS) stats[name][k] = n(x[k]);
-    for (const [k, v] of map(x.hits)) if (/^\d{1,2}-[0-3]$/.test(k)) stats[name].hits[k] = n(v);
+    for (const [k, v] of counts(x.hits)) if (/^\d{1,2}-[0-3]$/.test(k)) stats[name].hits[k] = n(v);
   }
   for (const [name, x] of map(d.best)) if (people[name]) {
     best[name] = {};

@@ -4,7 +4,7 @@ import * as store from './store.js';
 import { boardHTML, drawMarks, attachBoard, heatHTML, EDGE } from './board.js';
 import * as camera from './camera.js';
 import * as watch from './watch.js';
-import { enter, pop, slide, grow, shake, countTo, burst, showHit, hideHit, speak, sample, stopSample, setVoice, wakeVoice, resumeVoice } from './fx.js';
+import { enter, pop, slide, grow, shake, countTo, burst, hideBurst, showHit, hideHit, speak, sample, stopSample, setVoice, wakeVoice, resumeVoice } from './fx.js';
 import * as sync from './sync.js';
 
 const $ = (q, r = document) => r.querySelector(q);
@@ -85,6 +85,7 @@ function closeModal() {
 // ---------- Einstellungen eines Spiels ----------
 const people = c => c.players.filter(p => !p.bot);
 const hasBot = c => c.players.some(p => p.bot);
+const there = list => list.filter(p => p.bot || S.names.includes(p.name)); // ohne Spieler, die inzwischen geloescht wurden, auch auf einem anderen Geraet
 const defaultConfig = name => ({ mode: '501', legs: 3, doubleOut: true, players: [{ name }, { name: 'Computer', bot: 'mittel' }] });
 const versus = c => {
   const n = c.players.map(p => p.name);
@@ -100,7 +101,7 @@ function welcome() {
 }
 function home(dir = 0) {
   if (!S.names.length) return welcome();
-  if (!S.config || !S.config.players.length) S.config = defaultConfig(S.names[0]);
+  if (!S.config || !people(S.config).length) S.config = defaultConfig(S.names[0]);
   const c = S.current ? S.current.config : S.config, long = !isX01(c.mode);
   show('home', `<div class="card glass" data-in><div class="row" style="align-items:flex-start"><div class="grow big${long ? ' long' : ''}">${MODES[c.mode]}</div>
     <button class="round fill" data-do="setup" aria-label="Neues Spiel einstellen">${ic('tune')}</button></div>
@@ -160,7 +161,7 @@ function drawPlayers(first, error = '') {
 function checkName(raw) {
   const n = raw.trim().replace(/\s+/g, ' ');
   if (!n) return [null, 'Bitte gib einen Namen ein.'];
-  if (n.toLowerCase() === 'computer' || n.startsWith('__')) return [null, 'Dieser Name geht leider nicht.'];
+  if (n.toLowerCase() === 'computer' || store.badName(n)) return [null, 'Dieser Name geht leider nicht.'];
   if (S.names.some(x => x.toLowerCase() === n.toLowerCase())) return [null, `${n} gibt es schon.`];
   return [n, ''];
 }
@@ -172,7 +173,7 @@ let fix = null; // dieser Pfeil der Aufnahme (0 bis 2) wird gerade verbessert
 const confirmTime = () => S.view === 'cam' ? 5 : 3; // Sekunden, dann geht es von selbst weiter. Mit Kamera laenger, denn man steht noch am Abwurf.
 const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
 const stopTimers = () => { timers.forEach(clearTimeout); timers = []; };
-function stopPlay() { stopTimers(); hideHit(); wrong = false; watch.stop(); if (pending) { pending = null; closeModal(); } hold = null; fix = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
+function stopPlay() { stopTimers(); hideHit(); hideBurst(); wrong = false; watch.stop(); if (pending) { pending = null; closeModal(); } hold = null; fix = null; shown = null; wake?.release?.().catch(() => {}); wake = null; }
 const busy = () => now === 'play' || now === 'fit'; // hier darf der Bildschirm nicht ausgehen
 const stayOn = () => navigator.wakeLock?.request('screen').then(w => { if (!busy()) return w.release(); wake?.release?.().catch(() => {}); wake = w; }).catch(() => {});
 
@@ -237,10 +238,11 @@ function showCamera(board) {
   });
   new ResizeObserver(place).observe(board);
 }
-const HINT = ['Zieh die vier Punkte auf den Außenrand der Double-Felder. Es passt, wenn die Linien auf den Drähten liegen.', 'Scheibe erkannt. Liegen die Linien auf den Drähten, tippe auf „Fertig“.'];
+const HINT = ['Zieh die vier Punkte auf den Außenrand der Double-Felder. Es passt, wenn die Linien auf den Drähten liegen.', 'Scheibe erkannt. Liegen die Linien auf den Drähten, tippe auf „Fertig“.', 'Scheibe erkannt. Zieh zuerst alle Pfeile heraus. Liegen die Linien auf den Drähten, tippe auf „Fertig“.'];
+const noneYet = () => !S.current || !state().visit.length; // in dieser Aufnahme ist noch kein Pfeil geworfen
 function findIt() {
   watch.search({ fit: aim, onBoard: pts => {
-    const hint = $('.hint'), text = HINT[pts ? 1 : 0];
+    const hint = $('.hint'), text = HINT[pts ? noneYet() ? 2 : 1 : 0];
     if (hint.textContent !== text) hint.textContent = text;
     if (pts) { aim.pts = pts; redraw(); }
   } });
@@ -586,7 +588,7 @@ const actions = {
   caller: v => { S.caller = v; trySound(); },
   view: v => { S.view = v; save(); drawViews(); },
   players: () => openPlayers(draft.players, true, l => { draft.players = l; drawSetup(); }),
-  'setup-start': () => { if (!draft.players.length) return actions.players(); S.config = structuredClone(draft); startGame({ ...draft, start: 0 }); },
+  'setup-start': () => { draft.players = there(draft.players); if (!people(draft).length) { drawSetup(); return actions.players(); } S.config = structuredClone(draft); startGame({ ...draft, start: 0 }); },
   'p-toggle': v => {
     const i = pick.list.findIndex(p => !p.bot && p.name === v);
     if (i >= 0) pick.list.splice(i, 1);
@@ -609,13 +611,14 @@ const actions = {
     store.removePlayer(S, v); pick.list = pick.list.filter(p => p.bot || p.name !== v); pick.ask = null; save(); drawPlayers(); doSync();
   },
   'p-done': () => {
+    pick.list = there(pick.list);
     if (!pick.list.some(p => !p.bot)) return drawPlayers(false, 'Wähle mindestens einen Spieler aus.');
     const { done, list } = pick; closeModal(); done(list);
   },
   leave: () => { closeModal(); openTab('home'); doSync(); },
   fit: () => fit(),
   'fit-leave': () => fitted ? play() : actions.leave(),
-  'fit-ok': () => { S.cam = aim; fitted = true; save(); play(); },
+  'fit-ok': () => { S.cam = aim; fitted = true; watch.renew(noneYet()); save(); play(); },
   'fit-turn': () => { const v = $('.frame video'); aim.turn = (aim.turn + 1) % 4; aim.pts = camera.firstPoints(v, aim.turn); redraw(); findIt(); },
   'fit-retry': () => { $('.fit .wait').innerHTML = '<p class="soft">Kamera startet …</p>'; camera.retry(); },
   'fit-without': () => { S.view = 'board'; save(); play(); },
@@ -651,12 +654,13 @@ const actions = {
     S.current.throws = undo(S.current.config, before);
     if (S.current.throws.length === before.length) return;
     if (seen.has(before[S.current.throws.length])) wrong = true;
-    save(); stopTimers(); hideHit(); if (pending) { pending = null; closeModal(); watch.pull(false); } hold = null; fix = null; mult = 1;
+    save(); stopTimers(); hideHit(); hideBurst(); if (pending) { pending = null; closeModal(); } hold = null; fix = null; mult = 1;
+    watch.pull(false); // die Aufnahme geht weiter, auch wenn die Kamera schon auf das Ziehen gewartet hat
     const g = state(); drawPlay(g); nextTurn(g);
   },
-  'res-undo': () => { S.current.throws = undo(S.current.config, S.current.throws); save(); play(); },
+  'res-undo': () => { S.current.throws = undo(S.current.config, S.current.throws); save(); watch.pull(false); play(); },
   'res-done': () => { commit(); openTab('home'); },
-  'res-again': () => { const c = commit(); startGame({ ...c, start: ((c.start || 0) + 1) % c.players.length }); },
+  'res-again': () => { const c = commit(), players = there(c.players); if (!people({ players }).length) return openTab('home'); startGame({ ...c, players, start: ((c.start || 0) + 1) % players.length }); },
   'g-heat': v => { const p = state().players[Number(v)]; openModal(`<div class="box glass" data-in style="width:min(100%,44rem)" role="dialog" aria-label="Spiel von ${esc(p.name)}">${statBody(p, `<button class="round fill" data-do="close" aria-label="Schließen">${ic('x')}</button><h1 class="cut grow">${esc(p.name)}</h1>`)}</div>`); },
   close: () => closeModal(),
   't-start': v => startGame({ mode: v, legs: 1, doubleOut: true, players: structuredClone(trainPlayers()), start: 0 }),
