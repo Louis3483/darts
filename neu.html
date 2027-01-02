@@ -3,15 +3,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Darts</title>
-<!-- Holt die neueste Fassung, auch wenn im Browser noch eine alte gespeichert ist. Spieler und Statistik werden nicht angefasst. -->
+<!-- Holt die neueste Fassung, auch wenn im Browser noch eine alte gespeichert ist. Spieler und Statistik werden nicht angefasst.
+     Die alte Fassung bleibt, bis die neue ganz geladen ist. Bricht das Internet vorher ab, startet weiter die alte. -->
 <body style="color:#fff;font:600 20px system-ui;text-align:center;padding-top:30vh">Neueste Fassung wird geladen …
 <script>
 (async () => {
   try {
-    await (await navigator.serviceWorker.getRegistration('./'))?.unregister();
-    for (const n of await caches.keys()) if (/^darts-\d+$/.test(n)) await caches.delete(n);
-    await fetch('./', { cache: 'reload' });
-  } catch { /* dann eben ohne */ }
+    const reg = await navigator.serviceWorker?.getRegistration('./');
+    if (!reg) await fetch('./', { cache: 'reload' });
+    else {
+      await reg.update();
+      const w = reg.installing || reg.waiting;
+      if (w) await new Promise(done => {
+        const look = () => { if (w.state === 'activated' || w.state === 'redundant') done(); };
+        w.addEventListener('statechange', look); look(); setTimeout(done, 30000);
+      });
+    }
+  } catch { /* kein Internet: dann startet die gespeicherte Fassung */ }
   location.replace('./');
 })();
 </script>
